@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WebNotify</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #0f1117;
+      --surface: #1a1d27;
+      --border: #2e3147;
+      --text: #e8eaf0;
+      --muted: #7c8099;
+      --accent: #6c63ff;
+      --accent-hover: #7b74ff;
+      --success: #22c55e;
+      --error: #ef4444;
+      --code-bg: #0d0f18;
+      --radius: 10px;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      padding: 48px 16px;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 600px;
+    }
+
+    .logo {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 8px;
+    }
+
+    .logo-icon {
+      width: 36px;
+      height: 36px;
+      background: var(--accent);
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 18px;
+    }
+
+    h1 {
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.3px;
+    }
+
+    .tagline {
+      color: var(--muted);
+      font-size: 15px;
+      margin-bottom: 36px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 28px;
+      margin-bottom: 16px;
+    }
+
+    .card-title {
+      font-size: 13px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin-bottom: 16px;
+    }
+
+    .steps {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+
+    .step {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+    }
+
+    .step-num {
+      width: 22px;
+      height: 22px;
+      min-width: 22px;
+      border-radius: 50%;
+      background: var(--border);
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-top: 1px;
+    }
+
+    .step-text {
+      font-size: 14px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+
+    button {
+      cursor: pointer;
+      border: none;
+      border-radius: 8px;
+      font-size: 15px;
+      font-weight: 600;
+      padding: 12px 22px;
+      transition: background 0.15s, transform 0.1s;
+    }
+
+    button:active { transform: scale(0.98); }
+
+    #btn-register {
+      background: var(--accent);
+      color: #fff;
+      width: 100%;
+    }
+
+    #btn-register:hover { background: var(--accent-hover); }
+    #btn-register:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+
+    .status {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      margin-top: 14px;
+      min-height: 20px;
+    }
+
+    .status.error { color: var(--error); }
+    .status.success { color: var(--success); }
+    .status.loading { color: var(--muted); }
+
+    .spinner {
+      width: 14px;
+      height: 14px;
+      border: 2px solid var(--border);
+      border-top-color: var(--muted);
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+    }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    #result { display: none; }
+
+    .result-label {
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+
+    .code-row {
+      display: flex;
+      gap: 8px;
+      align-items: stretch;
+      margin-bottom: 20px;
+    }
+
+    .code-box {
+      flex: 1;
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 10px 14px;
+      font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
+      font-size: 13px;
+      color: var(--text);
+      word-break: break-all;
+      line-height: 1.5;
+    }
+
+    .btn-copy {
+      background: var(--border);
+      color: var(--text);
+      font-size: 13px;
+      padding: 10px 16px;
+      border-radius: 7px;
+      white-space: nowrap;
+    }
+
+    .btn-copy:hover { background: #3a3f5c; }
+    .btn-copy.copied { background: #1a3a2a; color: var(--success); }
+
+    .curl-block {
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 16px;
+      margin-bottom: 16px;
+      position: relative;
+    }
+
+    .curl-block pre {
+      font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
+      font-size: 12px;
+      color: var(--text);
+      white-space: pre-wrap;
+      word-break: break-all;
+      line-height: 1.6;
+    }
+
+    .curl-copy {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      background: var(--border);
+      color: var(--muted);
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 5px;
+    }
+
+    .curl-copy:hover { color: var(--text); }
+    .curl-copy.copied { color: var(--success); }
+
+    .divider {
+      border: none;
+      border-top: 1px solid var(--border);
+      margin: 20px 0;
+    }
+
+    .test-row {
+      display: flex;
+      gap: 8px;
+    }
+
+    .test-input {
+      flex: 1;
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 10px 14px;
+      font-size: 14px;
+      color: var(--text);
+      outline: none;
+    }
+
+    .test-input:focus { border-color: var(--accent); }
+    .test-input::placeholder { color: var(--muted); }
+
+    .btn-test {
+      background: var(--border);
+      color: var(--text);
+      font-size: 14px;
+      padding: 10px 18px;
+      border-radius: 7px;
+    }
+
+    .btn-test:hover { background: #3a3f5c; }
+
+    .test-status {
+      font-size: 13px;
+      margin-top: 10px;
+      min-height: 18px;
+    }
+
+    .badge {
+      display: inline-block;
+      background: #1a2a1a;
+      color: var(--success);
+      border: 1px solid #2a4a2a;
+      border-radius: 20px;
+      padding: 2px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      margin-left: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="logo">
+      <div class="logo-icon">&#128276;</div>
+      <h1>WebNotify</h1>
+    </div>
+    <p class="tagline">Register your browser, get an API endpoint to send yourself push notifications.</p>
+
+    <div class="card" id="register-card">
+      <div class="card-title">Register</div>
+      <div class="steps">
+        <div class="step">
+          <div class="step-num">1</div>
+          <div class="step-text">Click below to register this browser and allow notifications.</div>
+        </div>
+        <div class="step">
+          <div class="step-num">2</div>
+          <div class="step-text">Copy your personal API endpoint.</div>
+        </div>
+        <div class="step">
+          <div class="step-num">3</div>
+          <div class="step-text">Send a <code style="font-size:12px;background:var(--code-bg);padding:1px 5px;border-radius:4px">POST</code> request from anywhere to deliver a notification.</div>
+        </div>
+      </div>
+      <button id="btn-register">Register this browser</button>
+      <div class="status" id="status"></div>
+    </div>
+
+    <div class="card" id="result">
+      <div class="card-title">Your endpoint <span class="badge">&#10003; Active</span></div>
+
+      <div class="result-label">POST to this URL to send a notification:</div>
+      <div class="code-row">
+        <div class="code-box" id="send-url"></div>
+        <button class="btn-copy" id="copy-url">Copy</button>
+      </div>
+
+      <div class="result-label">Example:</div>
+      <div class="curl-block">
+        <pre id="curl-example"></pre>
+        <button class="curl-copy" id="copy-curl">Copy</button>
+      </div>
+
+      <hr class="divider">
+
+      <div class="result-label">Send a test notification:</div>
+      <div class="test-row">
+        <input class="test-input" id="test-msg" type="text" placeholder="Notification message..." value="Hello from WebNotify!">
+        <button class="btn-test" id="btn-test">Send</button>
+      </div>
+      <div class="test-status" id="test-status"></div>
+    </div>
+  </div>
+
+  <script>
+    const statusEl = document.getElementById('status');
+    const resultEl = document.getElementById('result');
+    const registerBtn = document.getElementById('btn-register');
+    const sendUrlEl = document.getElementById('send-url');
+    const curlEl = document.getElementById('curl-example');
+    const copyUrlBtn = document.getElementById('copy-url');
+    const copyCurlBtn = document.getElementById('copy-curl');
+    const testBtn = document.getElementById('btn-test');
+    const testStatus = document.getElementById('test-status');
+
+    let currentSendUrl = '';
+
+    function setStatus(msg, type = '') {
+      statusEl.className = 'status ' + type;
+      statusEl.innerHTML = type === 'loading'
+        ? `<div class="spinner"></div>${msg}`
+        : msg;
+    }
+
+    function urlBase64ToUint8Array(b64) {
+      const pad = '='.repeat((4 - b64.length % 4) % 4);
+      const b = (b64 + pad).replace(/-/g, '+').replace(/_/g, '/');
+      const raw = atob(b);
+      return Uint8Array.from([...raw].map(c => c.charCodeAt(0)));
+    }
+
+    async function getVapidKey() {
+      const res = await fetch('/api/vapid-public-key');
+      const data = await res.json();
+      return data.publicKey;
+    }
+
+    registerBtn.addEventListener('click', async () => {
+      registerBtn.disabled = true;
+
+      try {
+        if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+          setStatus('Push notifications are not supported in this browser.', 'error');
+          registerBtn.disabled = false;
+          return;
+        }
+
+        setStatus('Requesting notification permission...', 'loading');
+        const perm = await Notification.requestPermission();
+        if (perm !== 'granted') {
+          setStatus('Permission denied. Please allow notifications and try again.', 'error');
+          registerBtn.disabled = false;
+          return;
+        }
+
+        setStatus('Registering service worker...', 'loading');
+        const reg = await navigator.serviceWorker.register('/sw.js');
+        await navigator.serviceWorker.ready;
+
+        setStatus('Subscribing to push service...', 'loading');
+        const vapidKey = await getVapidKey();
+        let sub = await reg.pushManager.getSubscription();
+        if (sub) await sub.unsubscribe();
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(vapidKey),
+        });
+
+        setStatus('Saving registration...', 'loading');
+        const res = await fetch('/api/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(sub.toJSON()),
+        });
+
+        if (!res.ok) {
+          const txt = await res.text();
+          throw new Error(txt || res.statusText);
+        }
+
+        const data = await res.json();
+        currentSendUrl = data.send_url;
+
+        sendUrlEl.textContent = data.send_url;
+        curlEl.textContent =
+`curl -X POST '${data.send_url}' \\
+  -H 'Content-Type: application/json' \\
+  -d '{"title":"Hello","body":"This is a test notification"}'`;
+
+        setStatus('&#10003; Registered successfully!', 'success');
+        resultEl.style.display = 'block';
+        resultEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+      } catch (err) {
+        setStatus('Error: ' + err.message, 'error');
+        registerBtn.disabled = false;
+      }
+    });
+
+    function copyText(text, btn, label = 'Copy') {
+      navigator.clipboard.writeText(text).then(() => {
+        btn.textContent = 'Copied!';
+        btn.classList.add('copied');
+        setTimeout(() => {
+          btn.textContent = label;
+          btn.classList.remove('copied');
+        }, 2000);
+      });
+    }
+
+    copyUrlBtn.addEventListener('click', () => copyText(currentSendUrl, copyUrlBtn, 'Copy'));
+    copyCurlBtn.addEventListener('click', () => copyText(curlEl.textContent, copyCurlBtn, 'Copy'));
+
+    testBtn.addEventListener('click', async () => {
+      if (!currentSendUrl) return;
+      const msg = document.getElementById('test-msg').value.trim() || 'Hello from WebNotify!';
+      testBtn.disabled = true;
+      testStatus.style.color = 'var(--muted)';
+      testStatus.textContent = 'Sending...';
+      try {
+        const res = await fetch(currentSendUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: 'WebNotify', body: msg }),
+        });
+        if (!res.ok) throw new Error(await res.text());
+        testStatus.style.color = 'var(--success)';
+        testStatus.textContent = '&#10003; Notification sent!';
+      } catch (err) {
+        testStatus.style.color = 'var(--error)';
+        testStatus.textContent = 'Error: ' + err.message;
+      }
+      testBtn.disabled = false;
+    });
+  </script>
+</body>
+</html>
