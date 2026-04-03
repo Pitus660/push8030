@@ -1,0 +1,729 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ .Username }} — WebNotify</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #0f1117;
+      --surface: #1a1d27;
+      --border: #2e3147;
+      --text: #e8eaf0;
+      --muted: #7c8099;
+      --accent: #6c63ff;
+      --accent-hover: #7b74ff;
+      --success: #22c55e;
+      --error: #ef4444;
+      --warn: #f59e0b;
+      --code-bg: #0d0f18;
+      --radius: 10px;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+      min-height: 100vh;
+      padding: 40px 16px 80px;
+    }
+
+    .container { width: 100%; max-width: 680px; margin: 0 auto; }
+
+    /* Header */
+    .site-header {
+      display: flex; align-items: center; gap: 10px;
+      margin-bottom: 32px;
+    }
+    .logo-icon {
+      width: 32px; height: 32px;
+      background: var(--accent); border-radius: 7px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 16px; text-decoration: none;
+    }
+    .logo-link { font-size: 16px; font-weight: 700; color: var(--text); text-decoration: none; }
+    .logo-link:hover { color: var(--accent); }
+    .header-sep { color: var(--border); margin: 0 4px; }
+    .profile-name { font-size: 16px; font-weight: 600; color: var(--muted); }
+
+    /* Auth error */
+    #auth-error {
+      display: none;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 28px; text-align: center;
+    }
+    #auth-error p { color: var(--muted); font-size: 15px; margin-bottom: 16px; }
+    #auth-error a { color: var(--accent); text-decoration: none; font-size: 14px; }
+
+    /* Loading */
+    #loading-state {
+      display: flex; align-items: center; gap: 10px;
+      color: var(--muted); font-size: 14px; padding: 12px 0;
+    }
+    .spinner {
+      width: 14px; height: 14px;
+      border: 2px solid var(--border);
+      border-top-color: var(--muted);
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* Main */
+    #main { display: none; }
+
+    /* Section */
+    .section { margin-bottom: 32px; }
+    .section-header {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 14px;
+    }
+    .section-title { font-size: 17px; font-weight: 700; }
+
+    /* Buttons */
+    button {
+      cursor: pointer; border: none; border-radius: 7px;
+      font-size: 14px; font-weight: 600;
+      padding: 8px 16px;
+      transition: background 0.15s, transform 0.1s;
+    }
+    button:active { transform: scale(0.98); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+
+    .btn-accent { background: var(--accent); color: #fff; }
+    .btn-accent:hover:not(:disabled) { background: var(--accent-hover); }
+
+    .btn-ghost { background: var(--border); color: var(--text); }
+    .btn-ghost:hover:not(:disabled) { background: #3a3f5c; }
+
+    .btn-danger { background: #3a1a1a; color: var(--error); border: 1px solid #5a2a2a; }
+    .btn-danger:hover:not(:disabled) { background: #4a2020; }
+
+    .btn-sm { padding: 5px 12px; font-size: 13px; }
+
+    /* List items */
+    .list-item {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 16px 20px;
+      margin-bottom: 10px;
+    }
+
+    .item-row {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 12px;
+    }
+    .item-left { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+    .item-actions { display: flex; gap: 8px; flex-shrink: 0; }
+
+    .item-label {
+      font-size: 15px; font-weight: 500;
+      cursor: pointer; border-radius: 4px;
+      padding: 2px 6px; margin: -2px -6px;
+      transition: background 0.1s;
+    }
+    .item-label:hover { background: var(--border); }
+    .item-label-input {
+      font-size: 15px; font-weight: 500;
+      background: var(--code-bg); border: 1px solid var(--accent);
+      border-radius: 4px; color: var(--text);
+      padding: 2px 6px; outline: none;
+      width: 100%; max-width: 260px;
+    }
+
+    .item-meta { font-size: 12px; color: var(--muted); margin-top: 4px; }
+
+    .badge {
+      display: inline-block;
+      background: #1a2535; color: #60a5fa;
+      border: 1px solid #1e3a5f;
+      border-radius: 20px; padding: 2px 9px;
+      font-size: 11px; font-weight: 600;
+      white-space: nowrap;
+    }
+
+    /* Link code panel */
+    #link-code-panel {
+      display: none;
+      background: var(--surface); border: 1px solid var(--accent);
+      border-radius: var(--radius); padding: 24px;
+      margin-bottom: 16px; text-align: center;
+    }
+    .link-code-label { font-size: 13px; color: var(--muted); margin-bottom: 12px; }
+    .link-code-display {
+      font-size: 48px; font-weight: 800; letter-spacing: 0.15em;
+      font-family: 'SF Mono', 'Fira Code', monospace;
+      color: var(--accent); margin-bottom: 10px;
+    }
+    .link-code-timer { font-size: 13px; color: var(--muted); }
+    .link-code-hint { font-size: 13px; color: var(--muted); margin-top: 10px; }
+
+    /* Endpoint extra */
+    .endpoint-extra { margin-top: 14px; }
+
+    .field-label { font-size: 12px; color: var(--muted); margin-bottom: 6px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; }
+
+    .url-row { display: flex; gap: 8px; align-items: stretch; margin-bottom: 14px; }
+    .url-box {
+      flex: 1;
+      background: var(--code-bg); border: 1px solid var(--border);
+      border-radius: 6px; padding: 8px 12px;
+      font-family: 'SF Mono', 'Fira Code', monospace;
+      font-size: 12px; color: var(--text);
+      word-break: break-all; line-height: 1.5;
+    }
+    .btn-copy {
+      background: var(--border); color: var(--text);
+      font-size: 12px; padding: 8px 14px;
+      border-radius: 6px; white-space: nowrap; font-weight: 600;
+    }
+    .btn-copy:hover { background: #3a3f5c; }
+    .btn-copy.copied { background: #1a3a2a; color: var(--success); }
+
+    .curl-block {
+      background: var(--code-bg); border: 1px solid var(--border);
+      border-radius: 6px; padding: 14px; margin-bottom: 14px;
+      position: relative;
+    }
+    .curl-block pre {
+      font-family: 'SF Mono', 'Fira Code', monospace;
+      font-size: 12px; color: var(--text);
+      white-space: pre-wrap; word-break: break-all; line-height: 1.6;
+    }
+    .curl-copy {
+      position: absolute; top: 8px; right: 8px;
+      background: var(--border); color: var(--muted);
+      font-size: 11px; padding: 3px 9px; border-radius: 4px; font-weight: 600;
+    }
+    .curl-copy:hover { color: var(--text); }
+    .curl-copy.copied { color: var(--success); }
+
+    /* Browsers checkboxes */
+    .browsers-checklist { display: flex; flex-direction: column; gap: 6px; }
+    .browser-check-label {
+      display: flex; align-items: center; gap: 8px;
+      font-size: 13px; color: var(--muted); cursor: pointer;
+    }
+    .browser-check-label input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; }
+
+    .empty-state { color: var(--muted); font-size: 14px; padding: 12px 0; }
+  </style>
+</head>
+<body data-username="{{ .Username }}">
+  <div class="container">
+    <header class="site-header">
+      <a href="/" class="logo-icon" title="Home">&#128276;</a>
+      <a href="/" class="logo-link">WebNotify</a>
+      <span class="header-sep">/</span>
+      <span class="profile-name">{{ .Username }}</span>
+    </header>
+
+    <div id="loading-state">
+      <div class="spinner"></div>
+      Loading profile...
+    </div>
+
+    <div id="auth-error">
+      <p id="auth-error-msg">This browser is not registered to this profile.</p>
+      <a href="/">Register or join a profile</a>
+    </div>
+
+    <div id="main">
+      <!-- Browsers section -->
+      <div class="section">
+        <div class="section-header">
+          <div class="section-title">Browsers</div>
+          <button class="btn-accent btn-sm" id="btn-link-browser">Link new browser</button>
+        </div>
+
+        <div id="link-code-panel">
+          <div class="link-code-label">Share this code with your other browser</div>
+          <div class="link-code-display" id="link-code-value"></div>
+          <div class="link-code-timer">Expires in <span id="link-code-countdown">5:00</span></div>
+          <div class="link-code-hint">Go to WebNotify on another browser and click "Join existing profile"</div>
+        </div>
+
+        <div id="browsers-list"></div>
+      </div>
+
+      <!-- Endpoints section -->
+      <div class="section">
+        <div class="section-header">
+          <div class="section-title">API Endpoints</div>
+          <button class="btn-accent btn-sm" id="btn-add-endpoint">Add endpoint</button>
+        </div>
+        <div id="endpoints-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const username = document.body.dataset.username;
+    let myEndpoint = null;
+    let allBrowsers = [];
+    let linkCodeTimer = null;
+
+    function apiHeaders(withBody) {
+      const h = { 'X-Browser-Endpoint': myEndpoint };
+      if (withBody) h['Content-Type'] = 'application/json';
+      return h;
+    }
+
+    function urlBase64ToUint8Array(b64) {
+      const pad = '='.repeat((4 - b64.length % 4) % 4);
+      const b = (b64 + pad).replace(/-/g, '+').replace(/_/g, '/');
+      const raw = atob(b);
+      return Uint8Array.from([...raw].map(c => c.charCodeAt(0)));
+    }
+
+    function formatDate(iso) {
+      const d = new Date(iso);
+      return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+    }
+
+    function copyText(text, btn) {
+      navigator.clipboard.writeText(text).then(() => {
+        const orig = btn.textContent;
+        btn.textContent = 'Copied!';
+        btn.classList.add('copied');
+        setTimeout(() => { btn.textContent = orig; btn.classList.remove('copied'); }, 2000);
+      });
+    }
+
+    function showAuthError(msg) {
+      document.getElementById('loading-state').style.display = 'none';
+      document.getElementById('auth-error-msg').textContent = msg;
+      document.getElementById('auth-error').style.display = 'block';
+    }
+
+    async function init() {
+      try {
+        if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+          showAuthError('Push notifications are not supported in this browser.');
+          return;
+        }
+
+        const reg = await navigator.serviceWorker.register('/sw.js');
+        await navigator.serviceWorker.ready;
+
+        const sub = await reg.pushManager.getSubscription();
+        if (!sub) {
+          showAuthError('This browser has no push subscription. Register or join first.');
+          return;
+        }
+        myEndpoint = sub.endpoint;
+
+        const res = await fetch('/api/check-browser', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ endpoint: myEndpoint }),
+        });
+        const check = await res.json();
+
+        if (!check.registered) {
+          showAuthError('This browser is not registered. Register or join first.');
+          return;
+        }
+        if (check.username !== username) {
+          showAuthError(`This browser belongs to "${check.username}", not "${username}".`);
+          return;
+        }
+
+        document.getElementById('loading-state').style.display = 'none';
+        document.getElementById('main').style.display = 'block';
+
+        await Promise.all([loadBrowsers(), loadEndpoints()]);
+      } catch (err) {
+        showAuthError('Error: ' + err.message);
+      }
+    }
+
+    // --- Browsers ---
+
+    async function loadBrowsers() {
+      const res = await fetch(`/api/profile/${username}/browsers`, {
+        headers: apiHeaders(false),
+      });
+      if (!res.ok) { showAuthError('Access denied.'); return; }
+      allBrowsers = await res.json();
+      renderBrowsers(allBrowsers);
+    }
+
+    function renderBrowsers(browsers) {
+      const list = document.getElementById('browsers-list');
+      list.innerHTML = '';
+      if (!browsers.length) {
+        const empty = document.createElement('p');
+        empty.className = 'empty-state';
+        empty.textContent = 'No browsers registered.';
+        list.appendChild(empty);
+        return;
+      }
+      for (const b of browsers) {
+        list.appendChild(makeBrowserItem(b, browsers.length));
+      }
+    }
+
+    function makeBrowserItem(b, total) {
+      const item = document.createElement('div');
+      item.className = 'list-item';
+      item.dataset.token = b.token;
+
+      const row = document.createElement('div');
+      row.className = 'item-row';
+
+      const left = document.createElement('div');
+      left.className = 'item-left';
+      left.style.flexDirection = 'column';
+      left.style.alignItems = 'flex-start';
+
+      const topRow = document.createElement('div');
+      topRow.style.display = 'flex';
+      topRow.style.alignItems = 'center';
+      topRow.style.gap = '8px';
+
+      const label = document.createElement('span');
+      label.className = 'item-label';
+      label.textContent = b.label;
+      label.title = 'Click to rename';
+      label.addEventListener('click', () => startEditLabel(label, b.token));
+      topRow.appendChild(label);
+
+      if (b.is_current) {
+        const badge = document.createElement('span');
+        badge.className = 'badge';
+        badge.textContent = 'This browser';
+        topRow.appendChild(badge);
+      }
+
+      left.appendChild(topRow);
+
+      const meta = document.createElement('div');
+      meta.className = 'item-meta';
+      meta.textContent = 'Added ' + formatDate(b.created_at);
+      left.appendChild(meta);
+
+      const actions = document.createElement('div');
+      actions.className = 'item-actions';
+
+      const delBtn = document.createElement('button');
+      delBtn.className = 'btn-danger btn-sm';
+      delBtn.textContent = 'Delete';
+      delBtn.addEventListener('click', () => deleteBrowser(b.token, b.is_current, total));
+      actions.appendChild(delBtn);
+
+      row.appendChild(left);
+      row.appendChild(actions);
+      item.appendChild(row);
+      return item;
+    }
+
+    function startEditLabel(labelEl, token) {
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'item-label-input';
+      input.value = labelEl.textContent;
+      labelEl.replaceWith(input);
+      input.focus();
+      input.select();
+
+      async function save() {
+        const newLabel = input.value.trim();
+        if (newLabel && newLabel !== labelEl.textContent) {
+          await fetch(`/api/profile/${username}/browsers/${token}`, {
+            method: 'PATCH',
+            headers: apiHeaders(true),
+            body: JSON.stringify({ label: newLabel }),
+          });
+          labelEl.textContent = newLabel;
+        }
+        input.replaceWith(labelEl);
+      }
+
+      input.addEventListener('blur', save);
+      input.addEventListener('keydown', e => {
+        if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
+        if (e.key === 'Escape') { input.replaceWith(labelEl); }
+      });
+    }
+
+    async function deleteBrowser(token, isCurrent, total) {
+      let msg = 'Delete this browser?';
+      if (total === 1) {
+        msg = 'This is your only browser. Deleting it will lock you out of this profile. Are you sure?';
+      } else if (isCurrent) {
+        msg = 'This is the browser you\'re using now. You will lose access after deletion. Are you sure?';
+      }
+      if (!confirm(msg)) return;
+
+      const res = await fetch(`/api/profile/${username}/browsers/${token}`, {
+        method: 'DELETE',
+        headers: apiHeaders(false),
+      });
+      if (res.ok) {
+        if (isCurrent) {
+          window.location.href = '/';
+        } else {
+          await loadBrowsers();
+          // Reload endpoints since browser list in checkboxes changed
+          await loadEndpoints();
+        }
+      }
+    }
+
+    // --- Link code ---
+
+    document.getElementById('btn-link-browser').addEventListener('click', async () => {
+      const btn = document.getElementById('btn-link-browser');
+      btn.disabled = true;
+      try {
+        const res = await fetch(`/api/profile/${username}/link-code`, {
+          method: 'POST',
+          headers: apiHeaders(false),
+        });
+        if (!res.ok) throw new Error(await res.text());
+        const data = await res.json();
+        showLinkCode(data.code, new Date(data.expiresAt));
+      } catch (err) {
+        alert('Error generating code: ' + err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    function showLinkCode(code, expiresAt) {
+      const panel = document.getElementById('link-code-panel');
+      document.getElementById('link-code-value').textContent = code;
+      panel.style.display = 'block';
+      panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+      if (linkCodeTimer) clearInterval(linkCodeTimer);
+      updateLinkCodeCountdown(expiresAt);
+      linkCodeTimer = setInterval(() => {
+        const remaining = expiresAt - Date.now();
+        if (remaining <= 0) {
+          clearInterval(linkCodeTimer);
+          panel.style.display = 'none';
+        } else {
+          updateLinkCodeCountdown(expiresAt);
+        }
+      }, 1000);
+    }
+
+    function updateLinkCodeCountdown(expiresAt) {
+      const ms = Math.max(0, expiresAt - Date.now());
+      const secs = Math.floor(ms / 1000);
+      const m = Math.floor(secs / 60);
+      const s = secs % 60;
+      document.getElementById('link-code-countdown').textContent =
+        m + ':' + String(s).padStart(2, '0');
+    }
+
+    // --- Endpoints ---
+
+    async function loadEndpoints() {
+      const res = await fetch(`/api/profile/${username}/endpoints`, {
+        headers: apiHeaders(false),
+      });
+      if (!res.ok) return;
+      const endpoints = await res.json();
+      renderEndpoints(endpoints);
+    }
+
+    function renderEndpoints(endpoints) {
+      const list = document.getElementById('endpoints-list');
+      list.innerHTML = '';
+      if (!endpoints.length) {
+        const empty = document.createElement('p');
+        empty.className = 'empty-state';
+        empty.textContent = 'No endpoints yet. Add one to get started.';
+        list.appendChild(empty);
+        return;
+      }
+      for (const ep of endpoints) {
+        list.appendChild(makeEndpointItem(ep));
+      }
+    }
+
+    function makeEndpointItem(ep) {
+      const item = document.createElement('div');
+      item.className = 'list-item';
+      item.dataset.token = ep.token;
+
+      // Top row: name + delete
+      const topRow = document.createElement('div');
+      topRow.className = 'item-row';
+      topRow.style.marginBottom = '14px';
+
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'item-label';
+      nameSpan.style.fontSize = '16px';
+      nameSpan.style.fontWeight = '600';
+      nameSpan.textContent = ep.name;
+      nameSpan.title = 'Click to rename';
+      nameSpan.addEventListener('click', () => startEditEndpointName(nameSpan, ep.token));
+
+      const actions = document.createElement('div');
+      actions.className = 'item-actions';
+      const delBtn = document.createElement('button');
+      delBtn.className = 'btn-danger btn-sm';
+      delBtn.textContent = 'Delete';
+      delBtn.addEventListener('click', () => deleteEndpoint(ep.token));
+      actions.appendChild(delBtn);
+
+      topRow.appendChild(nameSpan);
+      topRow.appendChild(actions);
+      item.appendChild(topRow);
+
+      // Extra details
+      const extra = document.createElement('div');
+      extra.className = 'endpoint-extra';
+
+      // URL
+      const urlLabel = document.createElement('div');
+      urlLabel.className = 'field-label';
+      urlLabel.textContent = 'Webhook URL';
+      extra.appendChild(urlLabel);
+
+      const urlRow = document.createElement('div');
+      urlRow.className = 'url-row';
+      const urlBox = document.createElement('div');
+      urlBox.className = 'url-box';
+      urlBox.textContent = ep.url;
+      const copyBtn = document.createElement('button');
+      copyBtn.className = 'btn-copy';
+      copyBtn.textContent = 'Copy';
+      copyBtn.addEventListener('click', () => copyText(ep.url, copyBtn));
+      urlRow.appendChild(urlBox);
+      urlRow.appendChild(copyBtn);
+      extra.appendChild(urlRow);
+
+      // Curl example
+      const curlLabel = document.createElement('div');
+      curlLabel.className = 'field-label';
+      curlLabel.textContent = 'Example';
+      extra.appendChild(curlLabel);
+
+      const curlBlock = document.createElement('div');
+      curlBlock.className = 'curl-block';
+      const curlPre = document.createElement('pre');
+      const curlText = `curl -X POST '${ep.url}' \\\n  -H 'Content-Type: application/json' \\\n  -d '{"title":"Hello","body":"Notification text"}'`;
+      curlPre.textContent = curlText;
+      const curlCopy = document.createElement('button');
+      curlCopy.className = 'curl-copy';
+      curlCopy.textContent = 'Copy';
+      curlCopy.addEventListener('click', () => copyText(curlText, curlCopy));
+      curlBlock.appendChild(curlPre);
+      curlBlock.appendChild(curlCopy);
+      extra.appendChild(curlBlock);
+
+      // Target browsers
+      if (allBrowsers.length > 0) {
+        const browsersLabel = document.createElement('div');
+        browsersLabel.className = 'field-label';
+        browsersLabel.textContent = 'Send to';
+        extra.appendChild(browsersLabel);
+
+        const checklist = document.createElement('div');
+        checklist.className = 'browsers-checklist';
+
+        for (const b of allBrowsers) {
+          const lbl = document.createElement('label');
+          lbl.className = 'browser-check-label';
+          const chk = document.createElement('input');
+          chk.type = 'checkbox';
+          chk.value = b.token;
+          chk.checked = ep.browser_tokens.includes(b.token);
+          chk.addEventListener('change', () => saveEndpointBrowsers(ep.token, checklist));
+          lbl.appendChild(chk);
+          const nameNode = document.createTextNode(b.label + (b.is_current ? ' (this browser)' : ''));
+          lbl.appendChild(nameNode);
+          checklist.appendChild(lbl);
+        }
+        extra.appendChild(checklist);
+      }
+
+      // Created date
+      const meta = document.createElement('div');
+      meta.className = 'item-meta';
+      meta.style.marginTop = '12px';
+      meta.textContent = 'Created ' + formatDate(ep.created_at);
+      extra.appendChild(meta);
+
+      item.appendChild(extra);
+      return item;
+    }
+
+    function startEditEndpointName(nameEl, token) {
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'item-label-input';
+      input.style.fontSize = '16px';
+      input.style.fontWeight = '600';
+      input.value = nameEl.textContent;
+      nameEl.replaceWith(input);
+      input.focus();
+      input.select();
+
+      async function save() {
+        const newName = input.value.trim();
+        if (newName && newName !== nameEl.textContent) {
+          await fetch(`/api/profile/${username}/endpoints/${token}`, {
+            method: 'PATCH',
+            headers: apiHeaders(true),
+            body: JSON.stringify({ name: newName }),
+          });
+          nameEl.textContent = newName;
+        }
+        input.replaceWith(nameEl);
+      }
+
+      input.addEventListener('blur', save);
+      input.addEventListener('keydown', e => {
+        if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
+        if (e.key === 'Escape') { input.replaceWith(nameEl); }
+      });
+    }
+
+    async function saveEndpointBrowsers(token, checklist) {
+      const browserTokens = Array.from(checklist.querySelectorAll('input:checked')).map(c => c.value);
+      await fetch(`/api/profile/${username}/endpoints/${token}`, {
+        method: 'PATCH',
+        headers: apiHeaders(true),
+        body: JSON.stringify({ browserTokens }),
+      });
+    }
+
+    async function deleteEndpoint(token) {
+      if (!confirm('Delete this endpoint?')) return;
+      const res = await fetch(`/api/profile/${username}/endpoints/${token}`, {
+        method: 'DELETE',
+        headers: apiHeaders(false),
+      });
+      if (res.ok) await loadEndpoints();
+    }
+
+    // --- Add endpoint ---
+
+    document.getElementById('btn-add-endpoint').addEventListener('click', async () => {
+      const btn = document.getElementById('btn-add-endpoint');
+      btn.disabled = true;
+      try {
+        const res = await fetch(`/api/profile/${username}/endpoints`, {
+          method: 'POST',
+          headers: apiHeaders(false),
+        });
+        if (!res.ok) throw new Error(await res.text());
+        await loadEndpoints();
+      } catch (err) {
+        alert('Error: ' + err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    init();
+  </script>
+</body>
+</html>

@@ -32,10 +32,7 @@
       padding: 48px 16px;
     }
 
-    .container {
-      width: 100%;
-      max-width: 600px;
-    }
+    .container { width: 100%; max-width: 520px; }
 
     .logo {
       display: flex;
@@ -45,27 +42,16 @@
     }
 
     .logo-icon {
-      width: 36px;
-      height: 36px;
+      width: 36px; height: 36px;
       background: var(--accent);
       border-radius: 8px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
+      display: flex; align-items: center; justify-content: center;
       font-size: 18px;
     }
 
-    h1 {
-      font-size: 24px;
-      font-weight: 700;
-      letter-spacing: -0.3px;
-    }
+    h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.3px; }
 
-    .tagline {
-      color: var(--muted);
-      font-size: 15px;
-      margin-bottom: 36px;
-    }
+    .tagline { color: var(--muted); font-size: 15px; margin-bottom: 36px; }
 
     .card {
       background: var(--surface);
@@ -76,178 +62,48 @@
     }
 
     .card-title {
-      font-size: 13px;
-      font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      color: var(--muted);
-      margin-bottom: 16px;
-    }
-
-    .steps {
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-      margin-bottom: 24px;
-    }
-
-    .step {
-      display: flex;
-      gap: 12px;
-      align-items: flex-start;
-    }
-
-    .step-num {
-      width: 22px;
-      height: 22px;
-      min-width: 22px;
-      border-radius: 50%;
-      background: var(--border);
-      color: var(--muted);
-      font-size: 12px;
-      font-weight: 600;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      margin-top: 1px;
-    }
-
-    .step-text {
-      font-size: 14px;
-      color: var(--muted);
-      line-height: 1.5;
+      font-size: 13px; font-weight: 600;
+      text-transform: uppercase; letter-spacing: 0.06em;
+      color: var(--muted); margin-bottom: 16px;
     }
 
     button {
-      cursor: pointer;
-      border: none;
-      border-radius: 8px;
-      font-size: 15px;
-      font-weight: 600;
+      cursor: pointer; border: none;
+      border-radius: 8px; font-size: 15px; font-weight: 600;
       padding: 12px 22px;
       transition: background 0.15s, transform 0.1s;
     }
-
     button:active { transform: scale(0.98); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
 
-    #btn-register {
-      background: var(--accent);
-      color: #fff;
-      width: 100%;
+    .btn-primary { background: var(--accent); color: #fff; width: 100%; }
+    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+
+    .btn-secondary {
+      background: var(--border); color: var(--text);
+      width: 100%; margin-top: 10px;
     }
-
-    #btn-register:hover { background: var(--accent-hover); }
-    #btn-register:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+    .btn-secondary:hover:not(:disabled) { background: #3a3f5c; }
 
     .status {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 13px;
-      margin-top: 14px;
-      min-height: 20px;
+      display: flex; align-items: center; gap: 8px;
+      font-size: 13px; margin-top: 14px; min-height: 20px;
     }
-
     .status.error { color: var(--error); }
     .status.success { color: var(--success); }
     .status.loading { color: var(--muted); }
 
     .spinner {
-      width: 14px;
-      height: 14px;
+      width: 14px; height: 14px;
       border: 2px solid var(--border);
       border-top-color: var(--muted);
       border-radius: 50%;
       animation: spin 0.7s linear infinite;
     }
-
     @keyframes spin { to { transform: rotate(360deg); } }
 
-    #result { display: none; }
-
-    .result-label {
-      font-size: 13px;
-      color: var(--muted);
-      margin-bottom: 8px;
-    }
-
-    .code-row {
-      display: flex;
-      gap: 8px;
-      align-items: stretch;
-      margin-bottom: 20px;
-    }
-
-    .code-box {
-      flex: 1;
-      background: var(--code-bg);
-      border: 1px solid var(--border);
-      border-radius: 7px;
-      padding: 10px 14px;
-      font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
-      font-size: 13px;
-      color: var(--text);
-      word-break: break-all;
-      line-height: 1.5;
-    }
-
-    .btn-copy {
-      background: var(--border);
-      color: var(--text);
-      font-size: 13px;
-      padding: 10px 16px;
-      border-radius: 7px;
-      white-space: nowrap;
-    }
-
-    .btn-copy:hover { background: #3a3f5c; }
-    .btn-copy.copied { background: #1a3a2a; color: var(--success); }
-
-    .curl-block {
-      background: var(--code-bg);
-      border: 1px solid var(--border);
-      border-radius: 7px;
-      padding: 16px;
-      margin-bottom: 16px;
-      position: relative;
-    }
-
-    .curl-block pre {
-      font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
-      font-size: 12px;
-      color: var(--text);
-      white-space: pre-wrap;
-      word-break: break-all;
-      line-height: 1.6;
-    }
-
-    .curl-copy {
-      position: absolute;
-      top: 10px;
-      right: 10px;
-      background: var(--border);
-      color: var(--muted);
-      font-size: 12px;
-      padding: 4px 10px;
-      border-radius: 5px;
-    }
-
-    .curl-copy:hover { color: var(--text); }
-    .curl-copy.copied { color: var(--success); }
-
-    .divider {
-      border: none;
-      border-top: 1px solid var(--border);
-      margin: 20px 0;
-    }
-
-    .test-row {
-      display: flex;
-      gap: 8px;
-    }
-
-    .test-input {
-      flex: 1;
+    .input-field {
+      width: 100%;
       background: var(--code-bg);
       border: 1px solid var(--border);
       border-radius: 7px;
@@ -255,38 +111,42 @@
       font-size: 14px;
       color: var(--text);
       outline: none;
+      margin-bottom: 12px;
     }
+    .input-field:focus { border-color: var(--accent); }
+    .input-field::placeholder { color: var(--muted); }
 
-    .test-input:focus { border-color: var(--accent); }
-    .test-input::placeholder { color: var(--muted); }
+    .input-label { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
 
-    .btn-test {
-      background: var(--border);
-      color: var(--text);
-      font-size: 14px;
-      padding: 10px 18px;
-      border-radius: 7px;
+    /* Registered state */
+    #state-registered { display: none; }
+    .welcome-name {
+      font-size: 22px; font-weight: 700;
+      margin-bottom: 6px;
     }
+    .welcome-sub { color: var(--muted); font-size: 14px; margin-bottom: 24px; }
 
-    .btn-test:hover { background: #3a3f5c; }
+    .countdown-text { font-size: 12px; color: var(--muted); margin-top: 8px; text-align: center; }
 
-    .test-status {
-      font-size: 13px;
-      margin-top: 10px;
-      min-height: 18px;
+    /* Loading state */
+    #state-loading { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 14px; padding: 12px 0; }
+
+    /* Unregistered cards hidden initially */
+    #state-unregistered { display: none; }
+
+    /* Steps */
+    .steps { display: flex; flex-direction: column; gap: 12px; margin-bottom: 24px; }
+    .step { display: flex; gap: 12px; align-items: flex-start; }
+    .step-num {
+      width: 22px; height: 22px; min-width: 22px;
+      border-radius: 50%; background: var(--border);
+      color: var(--muted); font-size: 12px; font-weight: 600;
+      display: flex; align-items: center; justify-content: center;
+      margin-top: 1px;
     }
+    .step-text { font-size: 14px; color: var(--muted); line-height: 1.5; }
 
-    .badge {
-      display: inline-block;
-      background: #1a2a1a;
-      color: var(--success);
-      border: 1px solid #2a4a2a;
-      border-radius: 20px;
-      padding: 2px 10px;
-      font-size: 12px;
-      font-weight: 600;
-      margin-left: 8px;
-    }
+    .divider { border: none; border-top: 1px solid var(--border); margin: 4px 0 20px; }
   </style>
 </head>
 <body>
@@ -295,73 +155,68 @@
       <div class="logo-icon">&#128276;</div>
       <h1>WebNotify</h1>
     </div>
-    <p class="tagline">Register your browser, get an API endpoint to send yourself push notifications.</p>
+    <p class="tagline">Send push notifications to your browsers via a personal API endpoint.</p>
 
-    <div class="card" id="register-card">
-      <div class="card-title">Register</div>
-      <div class="steps">
-        <div class="step">
-          <div class="step-num">1</div>
-          <div class="step-text">Click below to register this browser and allow notifications.</div>
-        </div>
-        <div class="step">
-          <div class="step-num">2</div>
-          <div class="step-text">Copy your personal API endpoint.</div>
-        </div>
-        <div class="step">
-          <div class="step-num">3</div>
-          <div class="step-text">Send a <code style="font-size:12px;background:var(--code-bg);padding:1px 5px;border-radius:4px">POST</code> request from anywhere to deliver a notification.</div>
-        </div>
-      </div>
-      <button id="btn-register">Register this browser</button>
-      <div class="status" id="status"></div>
+    <!-- Checking state -->
+    <div id="state-loading">
+      <div class="spinner"></div>
+      Checking browser...
     </div>
 
-    <div class="card" id="result">
-      <div class="card-title">Your endpoint <span class="badge">&#10003; Active</span></div>
+    <!-- Registered state -->
+    <div id="state-registered">
+      <div class="card">
+        <div class="card-title">Welcome back</div>
+        <div class="welcome-name" id="welcome-name"></div>
+        <div class="welcome-sub">This browser is registered to your profile.</div>
+        <button class="btn-primary" id="btn-go-profile">Go to my profile</button>
+        <div class="countdown-text" id="redirect-countdown"></div>
+      </div>
+    </div>
 
-      <div class="result-label">POST to this URL to send a notification:</div>
-      <div class="code-row">
-        <div class="code-box" id="send-url"></div>
-        <button class="btn-copy" id="copy-url">Copy</button>
+    <!-- Not registered state -->
+    <div id="state-unregistered">
+      <!-- Register card -->
+      <div class="card">
+        <div class="card-title">Register this browser</div>
+        <div class="steps">
+          <div class="step">
+            <div class="step-num">1</div>
+            <div class="step-text">Choose a username for your profile.</div>
+          </div>
+          <div class="step">
+            <div class="step-num">2</div>
+            <div class="step-text">Allow notifications when prompted.</div>
+          </div>
+          <div class="step">
+            <div class="step-num">3</div>
+            <div class="step-text">Get a personal API endpoint to send notifications from anywhere.</div>
+          </div>
+        </div>
+        <div class="input-label">Username</div>
+        <input class="input-field" id="username-input" type="text" placeholder="e.g. alice" autocomplete="off" spellcheck="false">
+        <button class="btn-primary" id="btn-register">Register this browser</button>
+        <div class="status" id="register-status"></div>
       </div>
 
-      <div class="result-label">Example:</div>
-      <div class="curl-block">
-        <pre id="curl-example"></pre>
-        <button class="curl-copy" id="copy-curl">Copy</button>
+      <!-- Join card -->
+      <div class="card">
+        <div class="card-title">Join existing profile</div>
+        <p style="font-size:14px;color:var(--muted);margin-bottom:16px;">
+          Already have a profile on another device? Generate a link code there and enter it below.
+        </p>
+        <div class="input-label">6-digit link code</div>
+        <input class="input-field" id="join-code-input" type="text" placeholder="000000" maxlength="6" autocomplete="off" inputmode="numeric">
+        <button class="btn-primary" id="btn-join">Join with code</button>
+        <div class="status" id="join-status"></div>
       </div>
-
-      <hr class="divider">
-
-      <div class="result-label">Send a test notification:</div>
-      <div class="test-row">
-        <input class="test-input" id="test-msg" type="text" placeholder="Notification message..." value="Hello from WebNotify!">
-        <button class="btn-test" id="btn-test">Send</button>
-      </div>
-      <div class="test-status" id="test-status"></div>
     </div>
   </div>
 
   <script>
-    const statusEl = document.getElementById('status');
-    const resultEl = document.getElementById('result');
-    const registerBtn = document.getElementById('btn-register');
-    const sendUrlEl = document.getElementById('send-url');
-    const curlEl = document.getElementById('curl-example');
-    const copyUrlBtn = document.getElementById('copy-url');
-    const copyCurlBtn = document.getElementById('copy-curl');
-    const testBtn = document.getElementById('btn-test');
-    const testStatus = document.getElementById('test-status');
-
-    let currentSendUrl = '';
-
-    function setStatus(msg, type = '') {
-      statusEl.className = 'status ' + type;
-      statusEl.innerHTML = type === 'loading'
-        ? `<div class="spinner"></div>${msg}`
-        : msg;
-    }
+    const stateLoading = document.getElementById('state-loading');
+    const stateRegistered = document.getElementById('state-registered');
+    const stateUnregistered = document.getElementById('state-unregistered');
 
     function urlBase64ToUint8Array(b64) {
       const pad = '='.repeat((4 - b64.length % 4) % 4);
@@ -376,103 +231,166 @@
       return data.publicKey;
     }
 
-    registerBtn.addEventListener('click', async () => {
-      registerBtn.disabled = true;
-
-      try {
-        if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-          setStatus('Push notifications are not supported in this browser.', 'error');
-          registerBtn.disabled = false;
-          return;
-        }
-
-        setStatus('Requesting notification permission...', 'loading');
+    async function getOrCreateSubscription() {
+      const reg = await navigator.serviceWorker.register('/sw.js');
+      await navigator.serviceWorker.ready;
+      const vapidKey = await getVapidKey();
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
         const perm = await Notification.requestPermission();
-        if (perm !== 'granted') {
-          setStatus('Permission denied. Please allow notifications and try again.', 'error');
-          registerBtn.disabled = false;
-          return;
-        }
-
-        setStatus('Registering service worker...', 'loading');
-        const reg = await navigator.serviceWorker.register('/sw.js');
-        await navigator.serviceWorker.ready;
-
-        setStatus('Subscribing to push service...', 'loading');
-        const vapidKey = await getVapidKey();
-        let sub = await reg.pushManager.getSubscription();
-        if (sub) await sub.unsubscribe();
+        if (perm !== 'granted') throw new Error('Notification permission denied');
         sub = await reg.pushManager.subscribe({
           userVisibleOnly: true,
           applicationServerKey: urlBase64ToUint8Array(vapidKey),
         });
+      }
+      return sub;
+    }
 
-        setStatus('Saving registration...', 'loading');
+    async function init() {
+      try {
+        if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+          stateLoading.style.display = 'none';
+          stateUnregistered.style.display = 'block';
+          return;
+        }
+
+        const reg = await navigator.serviceWorker.register('/sw.js');
+        await navigator.serviceWorker.ready;
+
+        // Try to get existing subscription without requesting permission
+        const sub = await reg.pushManager.getSubscription();
+
+        if (sub) {
+          const res = await fetch('/api/check-browser', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ endpoint: sub.endpoint }),
+          });
+          const data = await res.json();
+          if (data.registered) {
+            showRegistered(data.username);
+            return;
+          }
+        }
+
+        stateLoading.style.display = 'none';
+        stateUnregistered.style.display = 'block';
+      } catch (err) {
+        stateLoading.style.display = 'none';
+        stateUnregistered.style.display = 'block';
+      }
+    }
+
+    function showRegistered(username) {
+      stateLoading.style.display = 'none';
+      stateRegistered.style.display = 'block';
+      document.getElementById('welcome-name').textContent = username;
+
+      const profileUrl = '/' + encodeURIComponent(username);
+      document.getElementById('btn-go-profile').addEventListener('click', () => {
+        window.location.href = profileUrl;
+      });
+
+      // Auto-redirect countdown
+      let secs = 3;
+      const countdownEl = document.getElementById('redirect-countdown');
+      countdownEl.textContent = `Redirecting in ${secs}s…`;
+      const iv = setInterval(() => {
+        secs--;
+        if (secs <= 0) {
+          clearInterval(iv);
+          window.location.href = profileUrl;
+        } else {
+          countdownEl.textContent = `Redirecting in ${secs}s…`;
+        }
+      }, 1000);
+
+      document.getElementById('btn-go-profile').addEventListener('click', () => {
+        clearInterval(iv);
+      }, { once: true });
+    }
+
+    function setStatus(el, msg, type) {
+      el.className = 'status ' + (type || '');
+      el.innerHTML = type === 'loading'
+        ? `<div class="spinner"></div>${msg}`
+        : msg;
+    }
+
+    // Register flow
+    const registerBtn = document.getElementById('btn-register');
+    const registerStatus = document.getElementById('register-status');
+
+    registerBtn.addEventListener('click', async () => {
+      const username = document.getElementById('username-input').value.trim();
+      if (!username) {
+        setStatus(registerStatus, 'Please enter a username.', 'error');
+        return;
+      }
+
+      registerBtn.disabled = true;
+      try {
+        setStatus(registerStatus, 'Requesting permission...', 'loading');
+        const sub = await getOrCreateSubscription();
+
+        setStatus(registerStatus, 'Registering...', 'loading');
         const res = await fetch('/api/register', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(sub.toJSON()),
+          body: JSON.stringify({ subscription: sub.toJSON(), username }),
         });
 
         if (!res.ok) {
-          const txt = await res.text();
-          throw new Error(txt || res.statusText);
+          throw new Error(await res.text());
         }
 
         const data = await res.json();
-        currentSendUrl = data.send_url;
-
-        sendUrlEl.textContent = data.send_url;
-        curlEl.textContent =
-`curl -X POST '${data.send_url}' \\
-  -H 'Content-Type: application/json' \\
-  -d '{"title":"Hello","body":"This is a test notification"}'`;
-
-        setStatus('&#10003; Registered successfully!', 'success');
-        resultEl.style.display = 'block';
-        resultEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-
+        setStatus(registerStatus, '&#10003; Registered!', 'success');
+        setTimeout(() => { window.location.href = '/' + encodeURIComponent(data.username); }, 500);
       } catch (err) {
-        setStatus('Error: ' + err.message, 'error');
+        setStatus(registerStatus, 'Error: ' + err.message, 'error');
         registerBtn.disabled = false;
       }
     });
 
-    function copyText(text, btn, label = 'Copy') {
-      navigator.clipboard.writeText(text).then(() => {
-        btn.textContent = 'Copied!';
-        btn.classList.add('copied');
-        setTimeout(() => {
-          btn.textContent = label;
-          btn.classList.remove('copied');
-        }, 2000);
-      });
-    }
+    // Join flow
+    const joinBtn = document.getElementById('btn-join');
+    const joinStatus = document.getElementById('join-status');
 
-    copyUrlBtn.addEventListener('click', () => copyText(currentSendUrl, copyUrlBtn, 'Copy'));
-    copyCurlBtn.addEventListener('click', () => copyText(curlEl.textContent, copyCurlBtn, 'Copy'));
+    joinBtn.addEventListener('click', async () => {
+      const code = document.getElementById('join-code-input').value.trim();
+      if (!/^\d{6}$/.test(code)) {
+        setStatus(joinStatus, 'Enter a valid 6-digit code.', 'error');
+        return;
+      }
 
-    testBtn.addEventListener('click', async () => {
-      if (!currentSendUrl) return;
-      const msg = document.getElementById('test-msg').value.trim() || 'Hello from WebNotify!';
-      testBtn.disabled = true;
-      testStatus.style.color = 'var(--muted)';
-      testStatus.textContent = 'Sending...';
+      joinBtn.disabled = true;
       try {
-        const res = await fetch(currentSendUrl, {
+        setStatus(joinStatus, 'Requesting permission...', 'loading');
+        const sub = await getOrCreateSubscription();
+
+        setStatus(joinStatus, 'Joining...', 'loading');
+        const res = await fetch('/api/join', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ title: 'WebNotify', body: msg }),
+          body: JSON.stringify({ subscription: sub.toJSON(), code }),
         });
-        if (!res.ok) throw new Error(await res.text());
-        testStatus.style.color = 'var(--success)';
-        testStatus.textContent = '&#10003; Notification sent!';
+
+        if (!res.ok) {
+          throw new Error(await res.text());
+        }
+
+        const data = await res.json();
+        setStatus(joinStatus, '&#10003; Joined!', 'success');
+        setTimeout(() => { window.location.href = '/' + encodeURIComponent(data.username); }, 500);
       } catch (err) {
-        testStatus.style.color = 'var(--error)';
-        testStatus.textContent = 'Error: ' + err.message;
+        setStatus(joinStatus, 'Error: ' + err.message, 'error');
+        joinBtn.disabled = false;
       }
-      testBtn.disabled = false;
     });
+
+    init();
   </script>
 </body>
 </html>
