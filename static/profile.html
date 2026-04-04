@@ -208,6 +208,72 @@
     .browser-check-label input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; }
 
     .empty-state { color: var(--muted); font-size: 14px; padding: 12px 0; }
+
+    /* Config panel */
+    .config-panel {
+      display: none;
+      margin-top: 16px;
+      padding: 16px;
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+    }
+    .config-panel.open { display: block; }
+
+    .config-section-title {
+      font-size: 11px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.06em; color: var(--muted);
+      margin: 16px 0 10px;
+    }
+    .config-section-title:first-child { margin-top: 0; }
+
+    .config-fields { display: flex; flex-direction: column; gap: 8px; }
+
+    .config-field-row {
+      display: grid;
+      grid-template-columns: 68px 1fr auto;
+      align-items: center;
+      gap: 10px;
+    }
+    .config-field-name {
+      font-size: 12px; color: var(--muted);
+      font-family: 'SF Mono', 'Fira Code', monospace;
+    }
+    .config-field-value {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 5px; color: var(--text); font-size: 13px;
+      padding: 5px 9px; outline: none; width: 100%;
+    }
+    .config-field-value:focus { border-color: var(--accent); }
+    .config-override-label {
+      display: flex; align-items: center; gap: 5px;
+      font-size: 12px; color: var(--muted); white-space: nowrap; cursor: pointer;
+    }
+    .config-override-label input { accent-color: var(--accent); }
+
+    .config-format-options, .config-auth-options {
+      display: flex; gap: 16px; flex-wrap: wrap;
+    }
+    .config-format-options label, .config-auth-options label {
+      display: flex; align-items: center; gap: 6px;
+      font-size: 13px; color: var(--text); cursor: pointer;
+    }
+    .config-format-options input, .config-auth-options input { accent-color: var(--accent); }
+
+    .config-auth-detail {
+      display: none; gap: 8px; margin-top: 10px; align-items: center; flex-wrap: wrap;
+    }
+    .config-auth-detail.visible { display: flex; }
+    .config-auth-key, .config-auth-value {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 5px; color: var(--text); font-size: 13px;
+      padding: 5px 9px; outline: none; flex: 1; min-width: 80px;
+    }
+    .config-auth-key:focus, .config-auth-value:focus { border-color: var(--accent); }
+    .config-auth-hint { font-size: 11px; color: var(--muted); }
+
+    .config-save-row { margin-top: 14px; display: flex; align-items: center; gap: 10px; }
+    .config-saved-msg { font-size: 12px; color: var(--success); display: none; }
   </style>
 </head>
 <body data-username="{{ .Username }}">
@@ -451,7 +517,7 @@
     async function deleteBrowser(token, isCurrent, total) {
       let msg = 'Delete this browser?';
       if (total === 1) {
-        msg = 'This is your only browser. Deleting it will lock you out of this profile. Are you sure?';
+        msg = 'This is the last browser on this profile. Deleting it will permanently delete the profile and free the username. Are you sure?';
       } else if (isCurrent) {
         msg = 'This is the browser you\'re using now. You will lose access after deletion. Are you sure?';
       }
@@ -566,6 +632,19 @@
 
       const actions = document.createElement('div');
       actions.className = 'item-actions';
+
+      const testBtn = document.createElement('button');
+      testBtn.className = 'btn-ghost btn-sm';
+      testBtn.textContent = 'Test';
+      testBtn.addEventListener('click', () => testEndpoint(ep, testBtn));
+      actions.appendChild(testBtn);
+
+      const configBtn = document.createElement('button');
+      configBtn.className = 'btn-ghost btn-sm';
+      configBtn.textContent = 'Configure';
+      configBtn.addEventListener('click', () => toggleConfigPanel(ep, item, configBtn));
+      actions.appendChild(configBtn);
+
       const delBtn = document.createElement('button');
       delBtn.className = 'btn-danger btn-sm';
       delBtn.textContent = 'Delete';
@@ -608,12 +687,13 @@
       const curlBlock = document.createElement('div');
       curlBlock.className = 'curl-block';
       const curlPre = document.createElement('pre');
-      const curlText = `curl -X POST '${ep.url}' \\\n  -H 'Content-Type: application/json' \\\n  -d '{"title":"Hello","body":"Notification text"}'`;
+      curlPre.dataset.curlPre = '1';
+      const curlText = buildCurlExample(ep.url, ep.config || {});
       curlPre.textContent = curlText;
       const curlCopy = document.createElement('button');
       curlCopy.className = 'curl-copy';
       curlCopy.textContent = 'Copy';
-      curlCopy.addEventListener('click', () => copyText(curlText, curlCopy));
+      curlCopy.addEventListener('click', () => copyText(curlPre.textContent, curlCopy));
       curlBlock.appendChild(curlPre);
       curlBlock.appendChild(curlCopy);
       extra.appendChild(curlBlock);
@@ -722,6 +802,413 @@
         btn.disabled = false;
       }
     });
+
+    // --- Test endpoint ---
+
+    async function testEndpoint(ep, btn) {
+      btn.disabled = true;
+      const orig = btn.textContent;
+      btn.textContent = '…';
+      try {
+        const cfg = ep.config || {};
+        const fmt = cfg.request_format || 'json';
+        const auth = cfg.auth_type || 'none';
+
+        let url = ep.url;
+        const headers = {};
+        let body;
+
+        if (auth === 'query' && cfg.auth_key) {
+          url += `?${encodeURIComponent(cfg.auth_key)}=${encodeURIComponent(cfg.auth_value || '')}`;
+        } else if (auth === 'header' && cfg.auth_key) {
+          headers[cfg.auth_key] = cfg.auth_value || '';
+        }
+
+        // Send the same values the curl example would show: preset value if set,
+        // otherwise the same example fallback buildCurlExample uses.
+        const fieldNames = ['msg', 'title', 'ttl', 'urgency', 'topic', 'icon', 'url', 'tag'];
+        const examples = { msg: 'Hello World', title: 'My title', ttl: '3600',
+          urgency: 'normal', topic: 'alert-1', icon: 'https://example.com/icon.png',
+          url: 'https://example.com', tag: 'group-1' };
+        const toSend = {};
+        for (const f of fieldNames) {
+          const fc = cfg[f] || {};
+          if (fc.override) {
+            toSend[f] = fc.value || examples[f];
+          }
+        }
+
+        if (fmt === 'form') {
+          headers['Content-Type'] = 'application/x-www-form-urlencoded';
+          body = Object.entries(toSend).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+        } else if (fmt === 'headers') {
+          const headerMap = { msg: 'X-Msg', title: 'X-Title', ttl: 'X-Ttl', urgency: 'X-Urgency',
+            topic: 'X-Topic', icon: 'X-Icon', url: 'X-Url', tag: 'X-Tag' };
+          for (const [f, v] of Object.entries(toSend)) headers[headerMap[f]] = v;
+        } else {
+          headers['Content-Type'] = 'application/json';
+          body = JSON.stringify(toSend);
+        }
+
+        const res = await fetch(url, { method: 'POST', headers, body });
+        if (!res.ok) {
+          const text = await res.text();
+          btn.textContent = 'Failed';
+          btn.style.color = 'var(--error)';
+          setTimeout(() => { btn.textContent = orig; btn.style.color = ''; btn.disabled = false; }, 3000);
+          console.error('Test send failed:', text);
+          return;
+        }
+        const data = await res.json();
+        btn.textContent = `Sent (${data.sent})`;
+        btn.style.color = 'var(--success)';
+        setTimeout(() => { btn.textContent = orig; btn.style.color = ''; btn.disabled = false; }, 3000);
+      } catch (err) {
+        btn.textContent = 'Error';
+        btn.style.color = 'var(--error)';
+        setTimeout(() => { btn.textContent = orig; btn.style.color = ''; btn.disabled = false; }, 3000);
+      }
+    }
+
+    // --- Config panel ---
+
+    function buildCurlExample(endpointUrl, config) {
+      const cfg = config || {};
+      const fmt = cfg.request_format || 'json';
+      const auth = cfg.auth_type || 'none';
+
+      const fields = ['msg', 'title', 'ttl', 'urgency', 'topic', 'icon', 'url', 'tag'];
+      const fieldCfg = {
+        msg: cfg.msg || {}, title: cfg.title || {}, ttl: cfg.ttl || {},
+        urgency: cfg.urgency || {}, topic: cfg.topic || {}, icon: cfg.icon || {},
+        url: cfg.url || {}, tag: cfg.tag || {},
+      };
+
+      // Only show fields the caller is allowed to provide (override: true)
+      const exampleFields = fields.filter(f => fieldCfg[f].override);
+      if (exampleFields.length === 0) return `# All fields are preset — no caller input required\n# POST to ${endpointUrl}`;
+
+      let url = endpointUrl;
+      if (auth === 'query' && cfg.auth_key) {
+        url += `?${cfg.auth_key}=${cfg.auth_value || 'YOUR_TOKEN'}`;
+      }
+
+      const lines = [`curl -X POST '${url}'`];
+
+      if (auth === 'header' && cfg.auth_key) {
+        lines.push(`  -H '${cfg.auth_key}: ${cfg.auth_value || 'YOUR_TOKEN'}'`);
+      }
+
+      if (fmt === 'headers') {
+        const headerMap = { msg: 'X-Msg', title: 'X-Title', ttl: 'X-Ttl', urgency: 'X-Urgency',
+          topic: 'X-Topic', icon: 'X-Icon', url: 'X-Url', tag: 'X-Tag' };
+        const examples = { msg: 'Hello world', title: 'My title', ttl: '3600',
+          urgency: 'normal', topic: 'alert-1', icon: 'https://example.com/icon.png',
+          url: 'https://example.com', tag: 'group-1' };
+        for (const f of exampleFields) {
+          lines.push(`  -H '${headerMap[f]}: ${fieldCfg[f].value || examples[f]}'`);
+        }
+      } else if (fmt === 'form') {
+        const examples = { msg: 'Hello world', title: 'My title', ttl: '3600',
+          urgency: 'normal', topic: 'alert-1', icon: 'https://example.com/icon.png',
+          url: 'https://example.com', tag: 'group-1' };
+        for (const f of exampleFields) {
+          lines.push(`  -d '${f}=${fieldCfg[f].value || examples[f]}'`);
+        }
+      } else {
+        lines.push(`  -H 'Content-Type: application/json'`);
+        const examples = { msg: 'Hello world', title: 'My title', ttl: 3600,
+          urgency: 'normal', topic: 'alert-1', icon: 'https://example.com/icon.png',
+          url: 'https://example.com', tag: 'group-1' };
+        const body = {};
+        for (const f of exampleFields) {
+          body[f] = fieldCfg[f].value || examples[f];
+        }
+        lines.push(`  -d '${JSON.stringify(body)}'`);
+      }
+
+      return lines.join(' \\\n');
+    }
+
+    function makeConfigPanel(ep) {
+      const token = ep.token;
+      const cfg = ep.config || {};
+      const panel = document.createElement('div');
+      panel.className = 'config-panel';
+
+      // Live curl update — called whenever any control changes
+      function updateCurl() {
+        const item = panel.closest('.list-item');
+        const curlPre = item && item.querySelector('[data-curl-pre]');
+        if (curlPre) curlPre.textContent = buildCurlExample(ep.url, readConfigFromPanel(panel));
+      }
+
+      // Section: Notification Defaults
+      const defaultsTitle = document.createElement('div');
+      defaultsTitle.className = 'config-section-title';
+      defaultsTitle.title = 'Set a fixed value for a field (preset) and/or allow the caller to supply or override it';
+      defaultsTitle.textContent = 'Notification Defaults';
+      panel.appendChild(defaultsTitle);
+
+      const fields = [
+        { key: 'msg',     label: 'msg',     type: 'text',   placeholder: '(caller provides)',
+          tip: 'Notification body text. Required — must come from the preset or the caller.',
+          overrideTip: 'Allow the caller to supply or override the preset message text' },
+        { key: 'title',   label: 'title',   type: 'text',   placeholder: '(browser label)',
+          tip: 'Notification title. Defaults to the browser\'s label when not set.',
+          overrideTip: 'Allow the caller to supply or override the preset title' },
+        { key: 'ttl',     label: 'ttl',     type: 'text',   placeholder: '86400',
+          tip: 'Seconds to keep the notification queued if the browser is offline (default 86400 = 24 h). Use 0 to discard immediately if not delivered.',
+          overrideTip: 'Allow the caller to supply or override the preset TTL' },
+        { key: 'urgency', label: 'urgency', type: 'select', options: ['', 'very-low', 'low', 'normal', 'high'],
+          tip: 'Delivery priority hint sent to the push service. "high" may wake sleeping devices; "very-low" is silent background delivery.',
+          overrideTip: 'Allow the caller to supply or override the preset urgency' },
+        { key: 'topic',   label: 'topic',   type: 'text',   placeholder: '≤32 chars',
+          tip: 'Server-side dedup key (≤32 chars). A new push with the same topic replaces any pending undelivered notification with the same key.',
+          overrideTip: 'Allow the caller to supply or override the preset topic' },
+        { key: 'icon',    label: 'icon',    type: 'text',   placeholder: 'https://…',
+          tip: 'URL of an image displayed as the notification icon.',
+          overrideTip: 'Allow the caller to supply or override the preset icon URL' },
+        { key: 'url',     label: 'url',     type: 'text',   placeholder: 'https://…',
+          tip: 'URL to open when the user clicks the notification.',
+          overrideTip: 'Allow the caller to supply or override the preset click URL' },
+        { key: 'tag',     label: 'tag',     type: 'text',   placeholder: '(optional)',
+          tip: 'Browser-side dedup key. Replaces any existing visible notification with the same tag instead of stacking a new one.',
+          overrideTip: 'Allow the caller to supply or override the preset tag' },
+      ];
+
+      const fieldsDiv = document.createElement('div');
+      fieldsDiv.className = 'config-fields';
+
+      for (const fd of fields) {
+        const row = document.createElement('div');
+        row.className = 'config-field-row';
+
+        const nameEl = document.createElement('span');
+        nameEl.className = 'config-field-name';
+        nameEl.textContent = fd.label;
+        nameEl.title = fd.tip;
+        row.appendChild(nameEl);
+
+        let valueEl;
+        if (fd.type === 'select') {
+          valueEl = document.createElement('select');
+          valueEl.className = 'config-field-value';
+          valueEl.title = fd.tip;
+          for (const opt of fd.options) {
+            const o = document.createElement('option');
+            o.value = opt;
+            o.textContent = opt || '(default)';
+            if ((cfg[fd.key] || {}).value === opt) o.selected = true;
+            valueEl.appendChild(o);
+          }
+        } else {
+          valueEl = document.createElement('input');
+          valueEl.type = 'text';
+          valueEl.className = 'config-field-value';
+          valueEl.placeholder = fd.placeholder || '';
+          valueEl.value = (cfg[fd.key] || {}).value || '';
+          valueEl.title = fd.tip;
+        }
+        valueEl.dataset.fieldKey = fd.key;
+        valueEl.dataset.fieldPart = 'value';
+        valueEl.addEventListener('input', updateCurl);
+        valueEl.addEventListener('change', updateCurl);
+        row.appendChild(valueEl);
+
+        const overrideLbl = document.createElement('label');
+        overrideLbl.className = 'config-override-label';
+        overrideLbl.title = fd.overrideTip;
+        const overrideChk = document.createElement('input');
+        overrideChk.type = 'checkbox';
+        overrideChk.dataset.fieldKey = fd.key;
+        overrideChk.dataset.fieldPart = 'override';
+        overrideChk.checked = (cfg[fd.key] || {}).override || false;
+        overrideChk.addEventListener('change', updateCurl);
+        overrideLbl.appendChild(overrideChk);
+        overrideLbl.appendChild(document.createTextNode('Override'));
+        row.appendChild(overrideLbl);
+
+        fieldsDiv.appendChild(row);
+      }
+      panel.appendChild(fieldsDiv);
+
+      // Section: Request Format
+      const fmtTitle = document.createElement('div');
+      fmtTitle.className = 'config-section-title';
+      fmtTitle.title = 'How the calling system should send notification fields to this endpoint';
+      fmtTitle.textContent = 'Request Format';
+      panel.appendChild(fmtTitle);
+
+      const fmtOptions = document.createElement('div');
+      fmtOptions.className = 'config-format-options';
+      const formats = [
+        { value: 'json',    label: 'JSON body',    tip: 'Fields sent as a JSON object in the POST body: {"msg":"…"}. Works with most modern webhook senders.' },
+        { value: 'form',    label: 'Form body',    tip: 'Fields sent as URL-encoded form data: msg=…&title=…. Compatible with simple HTTP POST tools and many alerting systems.' },
+        { value: 'headers', label: 'HTTP headers', tip: 'Fields sent as custom request headers: X-Msg: …, X-Title: …, X-Ttl: …, etc. Useful when you can only set headers, not a body.' },
+      ];
+      const currentFmt = cfg.request_format || 'json';
+      for (const f of formats) {
+        const lbl = document.createElement('label');
+        lbl.title = f.tip;
+        const radio = document.createElement('input');
+        radio.type = 'radio';
+        radio.name = `fmt-${token}`;
+        radio.value = f.value;
+        radio.checked = (currentFmt === f.value);
+        radio.dataset.configPart = 'request_format';
+        radio.addEventListener('change', updateCurl);
+        lbl.appendChild(radio);
+        lbl.appendChild(document.createTextNode(f.label));
+        fmtOptions.appendChild(lbl);
+      }
+      panel.appendChild(fmtOptions);
+
+      // Section: Authentication
+      const authTitle = document.createElement('div');
+      authTitle.className = 'config-section-title';
+      authTitle.title = 'Optionally require the caller to present a secret token so only authorised systems can trigger this endpoint';
+      authTitle.textContent = 'Authentication';
+      panel.appendChild(authTitle);
+
+      const authOptions = document.createElement('div');
+      authOptions.className = 'config-auth-options';
+      const authTypes = [
+        { value: 'none',   label: 'None',        tip: 'No authentication — anyone with the endpoint URL can send notifications' },
+        { value: 'header', label: 'Header',       tip: 'Caller must include a specific HTTP header (e.g. Authorization: mysecret) with the exact token value' },
+        { value: 'query',  label: 'Query param',  tip: 'Caller must append a query parameter to the URL (e.g. ?token=mysecret) with the exact token value' },
+      ];
+      const currentAuth = cfg.auth_type || 'none';
+
+      const authDetail = document.createElement('div');
+      authDetail.className = 'config-auth-detail' + (currentAuth !== 'none' ? ' visible' : '');
+
+      const authKeyInput = document.createElement('input');
+      authKeyInput.type = 'text';
+      authKeyInput.className = 'config-auth-key';
+      authKeyInput.placeholder = 'Key name';
+      authKeyInput.value = cfg.auth_key || '';
+      authKeyInput.title = 'The header name or query parameter name the caller must use';
+      authKeyInput.dataset.configPart = 'auth_key';
+      authKeyInput.addEventListener('input', updateCurl);
+
+      const authValueInput = document.createElement('input');
+      authValueInput.type = 'text';
+      authValueInput.className = 'config-auth-value';
+      authValueInput.placeholder = 'Token value';
+      authValueInput.value = cfg.auth_value || '';
+      authValueInput.title = 'The secret token value the caller must supply. Stored in plaintext.';
+      authValueInput.dataset.configPart = 'auth_value';
+      authValueInput.addEventListener('input', updateCurl);
+
+      const authHint = document.createElement('span');
+      authHint.className = 'config-auth-hint';
+      authHint.textContent = 'Stored in plaintext';
+
+      authDetail.appendChild(authKeyInput);
+      authDetail.appendChild(authValueInput);
+      authDetail.appendChild(authHint);
+
+      for (const a of authTypes) {
+        const lbl = document.createElement('label');
+        lbl.title = a.tip;
+        const radio = document.createElement('input');
+        radio.type = 'radio';
+        radio.name = `auth-${token}`;
+        radio.value = a.value;
+        radio.checked = (currentAuth === a.value);
+        radio.dataset.configPart = 'auth_type';
+        radio.addEventListener('change', () => {
+          authDetail.classList.toggle('visible', a.value !== 'none');
+          updateCurl();
+        });
+        lbl.appendChild(radio);
+        lbl.appendChild(document.createTextNode(a.label));
+        authOptions.appendChild(lbl);
+      }
+      panel.appendChild(authOptions);
+      panel.appendChild(authDetail);
+
+      // Save button
+      const saveRow = document.createElement('div');
+      saveRow.className = 'config-save-row';
+      const saveBtn = document.createElement('button');
+      saveBtn.className = 'btn-accent btn-sm';
+      saveBtn.textContent = 'Save configuration';
+      const savedMsg = document.createElement('span');
+      savedMsg.className = 'config-saved-msg';
+      savedMsg.textContent = 'Saved';
+      saveRow.appendChild(saveBtn);
+      saveRow.appendChild(savedMsg);
+      panel.appendChild(saveRow);
+
+      saveBtn.addEventListener('click', () => saveEndpointConfig(ep, panel, savedMsg));
+
+      return panel;
+    }
+
+    function toggleConfigPanel(ep, item, btn) {
+      let panel = item.querySelector('.config-panel');
+      if (!panel) {
+        panel = makeConfigPanel(ep);
+        item.appendChild(panel);
+      }
+      const isOpen = panel.classList.toggle('open');
+      btn.textContent = isOpen ? 'Close' : 'Configure';
+    }
+
+    function readConfigFromPanel(panel) {
+      const cfg = {
+        msg: {}, title: {}, ttl: {}, urgency: {}, topic: {}, icon: {}, url: {}, tag: {},
+        request_format: 'json', auth_type: 'none', auth_key: '', auth_value: '',
+      };
+
+      // Field values and overrides
+      panel.querySelectorAll('[data-field-key]').forEach(el => {
+        const key = el.dataset.fieldKey;
+        const part = el.dataset.fieldPart;
+        if (!cfg[key]) cfg[key] = {};
+        if (part === 'value') cfg[key].value = el.value || '';
+        if (part === 'override') cfg[key].override = el.checked;
+      });
+
+      // Request format
+      const fmtRadio = panel.querySelector('input[data-config-part="request_format"]:checked');
+      if (fmtRadio) cfg.request_format = fmtRadio.value;
+
+      // Auth type
+      const authRadio = panel.querySelector('input[data-config-part="auth_type"]:checked');
+      if (authRadio) cfg.auth_type = authRadio.value;
+
+      // Auth key/value
+      const authKey = panel.querySelector('[data-config-part="auth_key"]');
+      if (authKey) cfg.auth_key = authKey.value || '';
+      const authValue = panel.querySelector('[data-config-part="auth_value"]');
+      if (authValue) cfg.auth_value = authValue.value || '';
+
+      return cfg;
+    }
+
+    async function saveEndpointConfig(ep, panel, savedMsg) {
+      const config = readConfigFromPanel(panel);
+      const res = await fetch(`/api/profile/${username}/endpoints/${ep.token}/config`, {
+        method: 'PUT',
+        headers: apiHeaders(true),
+        body: JSON.stringify(config),
+      });
+      if (res.ok) {
+        ep.config = config;
+        // Update curl example
+        const item = panel.closest('.list-item');
+        const curlPre = item && item.querySelector('[data-curl-pre]');
+        if (curlPre) curlPre.textContent = buildCurlExample(ep.url, config);
+        // Show saved feedback
+        savedMsg.style.display = 'inline';
+        setTimeout(() => { savedMsg.style.display = 'none'; }, 2000);
+      } else {
+        alert('Save failed: ' + await res.text());
+      }
+    }
 
     init();
   </script>

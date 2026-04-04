@@ -11,6 +11,7 @@ import (
 	"math/big"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -51,23 +52,53 @@ type subRecord struct {
 	CreatedAt time.Time            `json:"created_at"`
 }
 
+type RequestFormat string
+
+const (
+	RequestFormatJSON    RequestFormat = "json"
+	RequestFormatForm    RequestFormat = "form"
+	RequestFormatHeaders RequestFormat = "headers"
+)
+
+type AuthType string
+
+const (
+	AuthTypeNone       AuthType = "none"
+	AuthTypeHeader     AuthType = "header"
+	AuthTypeQueryParam AuthType = "query"
+)
+
+type FieldConfig struct {
+	Value    string `json:"value"`
+	Override bool   `json:"override"`
+}
+
+type EndpointConfig struct {
+	Msg           FieldConfig   `json:"msg"`
+	Title         FieldConfig   `json:"title"`
+	TTL           FieldConfig   `json:"ttl"`
+	Urgency       FieldConfig   `json:"urgency"`
+	Topic         FieldConfig   `json:"topic"`
+	Icon          FieldConfig   `json:"icon"`
+	URL           FieldConfig   `json:"url"`
+	Tag           FieldConfig   `json:"tag"`
+	RequestFormat RequestFormat `json:"request_format"`
+	AuthType      AuthType      `json:"auth_type"`
+	AuthKey       string        `json:"auth_key"`
+	AuthValue     string        `json:"auth_value"`
+}
+
 type sendEndpRecord struct {
-	Name          string    `json:"name"`
-	Username      string    `json:"username"`
-	BrowserTokens []string  `json:"browser_tokens"`
-	CreatedAt     time.Time `json:"created_at"`
+	Name          string         `json:"name"`
+	Username      string         `json:"username"`
+	BrowserTokens []string       `json:"browser_tokens"`
+	CreatedAt     time.Time      `json:"created_at"`
+	Config        EndpointConfig `json:"config"`
 }
 
 type pairCodeRecord struct {
 	Username  string    `json:"username"`
 	ExpiresAt time.Time `json:"expires_at"`
-}
-
-type notifyRequest struct {
-	Title string `json:"title"`
-	Body  string `json:"body"`
-	Icon  string `json:"icon,omitempty"`
-	URL   string `json:"url,omitempty"`
 }
 
 // --- API response types ---
@@ -80,11 +111,12 @@ type browserInfo struct {
 }
 
 type endpointInfo struct {
-	Token         string    `json:"token"`
-	Name          string    `json:"name"`
-	URL           string    `json:"url"`
-	BrowserTokens []string  `json:"browser_tokens"`
-	CreatedAt     time.Time `json:"created_at"`
+	Token         string         `json:"token"`
+	Name          string         `json:"name"`
+	URL           string         `json:"url"`
+	BrowserTokens []string       `json:"browser_tokens"`
+	CreatedAt     time.Time      `json:"created_at"`
+	Config        EndpointConfig `json:"config"`
 }
 
 func main() {
@@ -162,6 +194,7 @@ func main() {
 	mux.HandleFunc("GET /api/profile/{username}/endpoints", handleListEndpoints)
 	mux.HandleFunc("POST /api/profile/{username}/endpoints", handleCreateEndpoint)
 	mux.HandleFunc("PATCH /api/profile/{username}/endpoints/{endpointToken}", handleUpdateEndpoint)
+	mux.HandleFunc("PUT /api/profile/{username}/endpoints/{endpointToken}/config", handleUpdateEndpointConfig)
 	mux.HandleFunc("DELETE /api/profile/{username}/endpoints/{endpointToken}", handleDeleteEndpoint)
 
 	mux.HandleFunc("POST /api/send/{endpointToken}", handleSend)
@@ -607,7 +640,7 @@ func handleDeleteBrowser(w http.ResponseWriter, r *http.Request) {
 		}
 
 		// Remove from any send_endpoints that reference this subToken
-		return tx.Bucket(bucketSendEndps).ForEach(func(k, v []byte) error {
+		if err := tx.Bucket(bucketSendEndps).ForEach(func(k, v []byte) error {
 			var ep sendEndpRecord
 			if err := json.Unmarshal(v, &ep); err != nil || ep.Username != username {
 				return nil
@@ -627,7 +660,41 @@ func handleDeleteBrowser(w http.ResponseWriter, r *http.Request) {
 			ep.BrowserTokens = newTokens
 			updated, _ := json.Marshal(ep)
 			return tx.Bucket(bucketSendEndps).Put(k, updated)
+		}); err != nil {
+			return err
+		}
+
+		// Check if any browsers remain for this user
+		remaining := 0
+		tx.Bucket(bucketSubs).ForEach(func(_, v []byte) error {
+			var s subRecord
+			if json.Unmarshal(v, &s) == nil && s.Username == username {
+				remaining++
+			}
+			return nil
 		})
+		if remaining > 0 {
+			return nil
+		}
+
+		// No browsers left — free the username
+		if err := tx.Bucket(bucketHomes).Delete([]byte(username)); err != nil {
+			return err
+		}
+		var epKeys [][]byte
+		tx.Bucket(bucketSendEndps).ForEach(func(k, v []byte) error {
+			var ep sendEndpRecord
+			if json.Unmarshal(v, &ep) == nil && ep.Username == username {
+				epKeys = append(epKeys, append([]byte{}, k...))
+			}
+			return nil
+		})
+		for _, k := range epKeys {
+			if err := tx.Bucket(bucketSendEndps).Delete(k); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 
 	if err != nil {
@@ -658,6 +725,7 @@ func handleListEndpoints(w http.ResponseWriter, r *http.Request) {
 			if err := json.Unmarshal(v, &ep); err != nil || ep.Username != username {
 				return nil
 			}
+			applyConfigDefaults(&ep.Config)
 			token := string(k)
 			browserTokens := ep.BrowserTokens
 			if browserTokens == nil {
@@ -669,6 +737,7 @@ func handleListEndpoints(w http.ResponseWriter, r *http.Request) {
 				URL:           fmt.Sprintf("%s://%s/api/send/%s", scheme(r), r.Host, token),
 				BrowserTokens: browserTokens,
 				CreatedAt:     ep.CreatedAt,
+				Config:        ep.Config,
 			})
 			return nil
 		})
@@ -715,6 +784,9 @@ func handleCreateEndpoint(w http.ResponseWriter, r *http.Request) {
 		Username:      username,
 		BrowserTokens: browserTokens,
 		CreatedAt:     now,
+		Config: EndpointConfig{
+			Msg: FieldConfig{Override: true, Value: "Hello World"},
+		},
 	}
 	epData, _ := json.Marshal(ep)
 
@@ -733,6 +805,7 @@ func handleCreateEndpoint(w http.ResponseWriter, r *http.Request) {
 		URL:           fmt.Sprintf("%s://%s/api/send/%s", scheme(r), r.Host, endpToken),
 		BrowserTokens: ep.BrowserTokens,
 		CreatedAt:     ep.CreatedAt,
+		Config:        ep.Config,
 	})
 }
 
@@ -824,7 +897,164 @@ func handleDeleteEndpoint(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(204)
 }
 
+func handleUpdateEndpointConfig(w http.ResponseWriter, r *http.Request) {
+	username := r.PathValue("username")
+	if authBrowser(w, r, username) == "" {
+		return
+	}
+	endpToken := r.PathValue("endpointToken")
+
+	var cfg EndpointConfig
+	if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+		http.Error(w, "invalid JSON", 400)
+		return
+	}
+
+	// Validate RequestFormat
+	switch cfg.RequestFormat {
+	case "", RequestFormatJSON, RequestFormatForm, RequestFormatHeaders:
+	default:
+		http.Error(w, "invalid request_format", 400)
+		return
+	}
+
+	// Validate AuthType
+	switch cfg.AuthType {
+	case "", AuthTypeNone, AuthTypeHeader, AuthTypeQueryParam:
+	default:
+		http.Error(w, "invalid auth_type", 400)
+		return
+	}
+	if cfg.AuthType != "" && cfg.AuthType != AuthTypeNone {
+		if cfg.AuthKey == "" || cfg.AuthValue == "" {
+			http.Error(w, "auth_key and auth_value required when auth_type is set", 400)
+			return
+		}
+	}
+
+	// Validate TTL preset
+	if cfg.TTL.Value != "" {
+		n, err := strconv.Atoi(cfg.TTL.Value)
+		if err != nil || n < 0 {
+			http.Error(w, "ttl must be a non-negative integer", 400)
+			return
+		}
+	}
+
+	// Validate urgency preset
+	switch cfg.Urgency.Value {
+	case "", "very-low", "low", "normal", "high":
+	default:
+		http.Error(w, "urgency must be very-low, low, normal, or high", 400)
+		return
+	}
+
+	// Validate topic length
+	if len(cfg.Topic.Value) > 32 {
+		http.Error(w, "topic must be 32 characters or fewer", 400)
+		return
+	}
+
+	err := db.Update(func(tx *bolt.Tx) error {
+		epData := tx.Bucket(bucketSendEndps).Get([]byte(endpToken))
+		if epData == nil {
+			return fmt.Errorf("not found")
+		}
+		var ep sendEndpRecord
+		if err := json.Unmarshal(epData, &ep); err != nil {
+			return err
+		}
+		if ep.Username != username {
+			return fmt.Errorf("forbidden")
+		}
+		ep.Config = cfg
+		updated, _ := json.Marshal(ep)
+		return tx.Bucket(bucketSendEndps).Put([]byte(endpToken), updated)
+	})
+
+	if err != nil {
+		switch err.Error() {
+		case "not found":
+			http.Error(w, "endpoint not found", 404)
+		case "forbidden":
+			http.Error(w, "forbidden", 403)
+		default:
+			http.Error(w, "server error", 500)
+		}
+		return
+	}
+	w.WriteHeader(204)
+}
+
 // --- Send handler ---
+
+// parseIncomingFields reads notification field values from the request
+// according to the configured RequestFormat.
+func parseIncomingFields(r *http.Request, format RequestFormat) map[string]string {
+	fields := map[string]string{}
+	switch format {
+	case RequestFormatForm:
+		r.ParseForm()
+		for _, key := range []string{"msg", "title", "ttl", "urgency", "topic", "icon", "url", "tag"} {
+			if v := r.FormValue(key); v != "" {
+				fields[key] = v
+			}
+		}
+	case RequestFormatHeaders:
+		headerMap := map[string]string{
+			"msg": "X-Msg", "title": "X-Title", "ttl": "X-Ttl",
+			"urgency": "X-Urgency", "topic": "X-Topic", "icon": "X-Icon",
+			"url": "X-Url", "tag": "X-Tag",
+		}
+		for field, header := range headerMap {
+			if v := r.Header.Get(header); v != "" {
+				fields[field] = v
+			}
+		}
+	default: // json
+		var raw map[string]interface{}
+		json.NewDecoder(r.Body).Decode(&raw)
+		for _, key := range []string{"msg", "title", "ttl", "urgency", "topic", "icon", "url", "tag"} {
+			if v, ok := raw[key]; ok {
+				fields[key] = fmt.Sprintf("%v", v)
+			}
+		}
+		// Accept "body" as alias for "msg" for backward compatibility
+		if fields["msg"] == "" {
+			if v, ok := raw["body"]; ok {
+				fields["msg"] = fmt.Sprintf("%v", v)
+			}
+		}
+	}
+	return fields
+}
+
+// resolveField applies preset and override rules to determine the final field value.
+// override=true means the caller is allowed to set/override this field.
+// override=false with a preset means the preset is fixed and the caller cannot change it.
+// override=false with no preset means the field is not exposed to the caller at all.
+func resolveField(callerVal string, cfg FieldConfig) string {
+	if cfg.Value != "" {
+		// Has a preset
+		if cfg.Override && callerVal != "" {
+			return callerVal // caller overrides preset
+		}
+		return cfg.Value // preset is fixed
+	}
+	// No preset: only accept caller value if override is explicitly allowed
+	if cfg.Override {
+		return callerVal
+	}
+	return ""
+}
+
+// applyConfigDefaults normalises endpoints created before per-endpoint config
+// was introduced: treat them as having only msg exposed to the caller.
+func applyConfigDefaults(cfg *EndpointConfig) {
+	if *cfg == (EndpointConfig{}) {
+		cfg.Msg.Override = true
+	}
+}
 
 func handleSend(w http.ResponseWriter, r *http.Request) {
 	endpToken := r.PathValue("endpointToken")
@@ -841,14 +1071,57 @@ func handleSend(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "endpoint not found", 404)
 		return
 	}
+	applyConfigDefaults(&ep.Config)
 
-	var req notifyRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Title == "" {
-		if req.Title == "" {
-			req.Title = "Notification"
+	// Auth check
+	switch ep.Config.AuthType {
+	case AuthTypeHeader:
+		if r.Header.Get(ep.Config.AuthKey) != ep.Config.AuthValue {
+			http.Error(w, "unauthorized", 401)
+			return
+		}
+	case AuthTypeQueryParam:
+		if r.URL.Query().Get(ep.Config.AuthKey) != ep.Config.AuthValue {
+			http.Error(w, "unauthorized", 401)
+			return
 		}
 	}
-	payload, _ := json.Marshal(req)
+
+	// Parse incoming fields based on configured format
+	caller := parseIncomingFields(r, ep.Config.RequestFormat)
+
+	// Resolve each field applying presets and override rules
+	resolved := map[string]string{
+		"msg":     resolveField(caller["msg"], ep.Config.Msg),
+		"title":   resolveField(caller["title"], ep.Config.Title),
+		"ttl":     resolveField(caller["ttl"], ep.Config.TTL),
+		"urgency": resolveField(caller["urgency"], ep.Config.Urgency),
+		"topic":   resolveField(caller["topic"], ep.Config.Topic),
+		"icon":    resolveField(caller["icon"], ep.Config.Icon),
+		"url":     resolveField(caller["url"], ep.Config.URL),
+		"tag":     resolveField(caller["tag"], ep.Config.Tag),
+	}
+
+	// Build webpush options
+	ttl := 86400
+	if resolved["ttl"] != "" {
+		if n, err := strconv.Atoi(resolved["ttl"]); err == nil && n >= 0 {
+			ttl = n
+		}
+	}
+	urgency := webpush.UrgencyNormal
+	switch resolved["urgency"] {
+	case "very-low":
+		urgency = webpush.UrgencyVeryLow
+	case "low":
+		urgency = webpush.UrgencyLow
+	case "high":
+		urgency = webpush.UrgencyHigh
+	}
+	topic := resolved["topic"]
+	if len(topic) > 32 {
+		topic = topic[:32]
+	}
 
 	type sendResult struct {
 		token string
@@ -874,11 +1147,26 @@ func handleSend(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 
+			// Title falls back to browser label if not provided
+			title := resolved["title"]
+			if title == "" {
+				title = sub.Label
+			}
+
+			payload, _ := json.Marshal(map[string]any{
+				"title": title,
+				"body":  resolved["msg"],
+				"icon":  resolved["icon"],
+				"url":   resolved["url"],
+				"tag":   resolved["tag"],
+			})
+
 			resp, err := webpush.SendNotification(payload, &sub.Sub, &webpush.Options{
 				VAPIDPublicKey:  vapidPub,
 				VAPIDPrivateKey: vapidPriv,
-				TTL:             30,
-				Urgency:         webpush.UrgencyNormal,
+				TTL:             ttl,
+				Urgency:         urgency,
+				Topic:           topic,
 			})
 			if err != nil {
 				log.Printf("push send error for %s: %v", subTok, err)
