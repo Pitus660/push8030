@@ -599,6 +599,9 @@
       const meta = document.createElement('div');
       meta.className = 'item-meta';
       const metaParts = ['Added ' + formatDate(b.created_at)];
+      const pc = (b.push_count || 0);
+      const pch = (b.push_count_hour || 0);
+      metaParts.push(pc + ' sent' + (pch > 0 ? ' (' + pch + ' last hr)' : ''));
       if (!b.last_push_status) {
         metaParts.push('Never sent');
       } else {
@@ -844,6 +847,12 @@
       topRow.appendChild(actions);
       item.appendChild(topRow);
 
+      const createdMeta = document.createElement('div');
+      createdMeta.className = 'item-meta';
+      createdMeta.style.marginBottom = '14px';
+      createdMeta.textContent = 'Created ' + formatDate(ep.created_at);
+      item.appendChild(createdMeta);
+
       // Extra details
       const extra = document.createElement('div');
       extra.className = 'endpoint-extra';
@@ -866,6 +875,14 @@
       urlRow.appendChild(urlBox);
       urlRow.appendChild(copyBtn);
       extra.appendChild(urlRow);
+
+      const sendMeta = document.createElement('div');
+      sendMeta.className = 'item-meta';
+      sendMeta.style.marginBottom = '14px';
+      const sc = (ep.send_count || 0);
+      const sch = (ep.send_count_hour || 0);
+      sendMeta.textContent = sc + ' sends' + (sch > 0 ? ' (' + sch + ' last hr)' : '');
+      extra.appendChild(sendMeta);
 
       // Curl example
       const curlLabel = document.createElement('div');
@@ -925,12 +942,6 @@
         extra.appendChild(checklist);
       }
 
-      // Created date
-      const meta = document.createElement('div');
-      meta.className = 'item-meta';
-      meta.style.marginTop = '12px';
-      meta.textContent = 'Created ' + formatDate(ep.created_at);
-      extra.appendChild(meta);
 
       item.appendChild(extra);
       return item;
@@ -1469,6 +1480,14 @@
         urlRow.appendChild(urlBox);
         urlRow.appendChild(copyBtn);
         container.appendChild(urlRow);
+
+        const formMeta = document.createElement('div');
+        formMeta.className = 'item-meta';
+        formMeta.style.marginBottom = '8px';
+        const fc = (ep.form_count || 0);
+        const fch = (ep.form_count_hour || 0);
+        formMeta.textContent = fc + ' submissions' + (fch > 0 ? ' (' + fch + ' last hr)' : '');
+        container.appendChild(formMeta);
 
         const disableBtn = document.createElement('button');
         disableBtn.className = 'btn-danger btn-sm';

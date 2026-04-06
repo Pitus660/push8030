@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"crypto/rand"
 	"embed"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -39,7 +41,10 @@ var (
 	bucketSendEndps  = []byte("send_endpoints")
 	bucketPaircodes  = []byte("paircodes")
 	bucketVapid      = []byte("vapid")
-	bucketFormTokens = []byte("form_tokens") // formToken → endpointToken
+	bucketFormTokens   = []byte("form_tokens")   // formToken → endpointToken
+	bucketEndpEvents    = []byte("endp_events")    // endpoint invocation timestamps
+	bucketBrowserEvents = []byte("browser_events") // browser push timestamps
+	bucketFormEvents    = []byte("form_events")    // web form submission timestamps
 )
 
 // --- Data types ---
@@ -57,6 +62,7 @@ type subRecord struct {
 	IsGuest        bool                 `json:"is_guest,omitempty"`
 	LastPushStatus int                  `json:"last_push_status,omitempty"`
 	LastPushAt     *time.Time           `json:"last_push_at,omitempty"`
+	PushCount      int64                `json:"push_count,omitempty"`
 }
 
 type RequestFormat string
@@ -102,6 +108,8 @@ type sendEndpRecord struct {
 	CreatedAt     time.Time      `json:"created_at"`
 	Config        EndpointConfig `json:"config"`
 	FormToken     string         `json:"form_token,omitempty"` // empty = form disabled
+	SendCount     int64          `json:"send_count,omitempty"`
+	FormCount     int64          `json:"form_count,omitempty"`
 }
 
 type pairCodeRecord struct {
@@ -119,6 +127,8 @@ type browserInfo struct {
 	IsGuest        bool       `json:"is_guest,omitempty"`
 	LastPushStatus int        `json:"last_push_status"`
 	LastPushAt     *time.Time `json:"last_push_at,omitempty"`
+	PushCount      int64      `json:"push_count"`
+	PushCountHour  int64      `json:"push_count_hour"`
 }
 
 type sendResult struct {
@@ -136,6 +146,10 @@ type endpointInfo struct {
 	BrowserTokens []string       `json:"browser_tokens"`
 	CreatedAt     time.Time      `json:"created_at"`
 	Config        EndpointConfig `json:"config"`
+	SendCount     int64          `json:"send_count"`
+	SendCountHour int64          `json:"send_count_hour"`
+	FormCount     int64          `json:"form_count"`
+	FormCountHour int64          `json:"form_count_hour"`
 }
 
 func initTemplates() error {
@@ -160,7 +174,7 @@ func initDB(path string) error {
 		return err
 	}
 	return db.Update(func(tx *bolt.Tx) error {
-		for _, b := range [][]byte{bucketHomes, bucketSubs, bucketEndpIdx, bucketSendEndps, bucketPaircodes, bucketVapid, bucketFormTokens} {
+		for _, b := range [][]byte{bucketHomes, bucketSubs, bucketEndpIdx, bucketSendEndps, bucketPaircodes, bucketVapid, bucketFormTokens, bucketEndpEvents, bucketBrowserEvents, bucketFormEvents} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 				return err
 			}
@@ -598,19 +612,23 @@ func handleListBrowsers(w http.ResponseWriter, r *http.Request) {
 
 	var browsers []browserInfo
 	db.View(func(tx *bolt.Tx) error {
+		evb := tx.Bucket(bucketBrowserEvents)
 		return tx.Bucket(bucketSubs).ForEach(func(k, v []byte) error {
 			var sub subRecord
 			if err := json.Unmarshal(v, &sub); err != nil || sub.Username != username {
 				return nil
 			}
+			token := string(k)
 			browsers = append(browsers, browserInfo{
-				Token:          string(k),
+				Token:          token,
 				Label:          sub.Label,
 				CreatedAt:      sub.CreatedAt,
-				IsCurrent:      string(k) == currentSubToken,
+				IsCurrent:      token == currentSubToken,
 				IsGuest:        sub.IsGuest,
 				LastPushStatus: sub.LastPushStatus,
 				LastPushAt:     sub.LastPushAt,
+				PushCount:      sub.PushCount,
+				PushCountHour:  countRecentEvents(evb, token, time.Hour),
 			})
 			return nil
 		})
@@ -1070,6 +1088,8 @@ func handleListEndpoints(w http.ResponseWriter, r *http.Request) {
 
 	var endpoints []endpointInfo
 	db.View(func(tx *bolt.Tx) error {
+		evb := tx.Bucket(bucketEndpEvents)
+		fvb := tx.Bucket(bucketFormEvents)
 		return tx.Bucket(bucketSendEndps).ForEach(func(k, v []byte) error {
 			var ep sendEndpRecord
 			if err := json.Unmarshal(v, &ep); err != nil || ep.Username != username {
@@ -1093,6 +1113,10 @@ func handleListEndpoints(w http.ResponseWriter, r *http.Request) {
 				BrowserTokens: browserTokens,
 				CreatedAt:     ep.CreatedAt,
 				Config:        ep.Config,
+				SendCount:     ep.SendCount,
+				SendCountHour: countRecentEvents(evb, token, time.Hour),
+				FormCount:     ep.FormCount,
+				FormCountHour: countRecentEvents(fvb, token, time.Hour),
 			})
 			return nil
 		})
@@ -1572,7 +1596,7 @@ func handleGetFormConfig(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(result)
 }
 
-func updateSubStatus(subTok string, statusCode int) {
+func updateSubStatus(subTok string, statusCode int, successful bool) {
 	now := time.Now()
 	db.Update(func(tx *bolt.Tx) error { //nolint:errcheck
 		data := tx.Bucket(bucketSubs).Get([]byte(subTok))
@@ -1585,6 +1609,10 @@ func updateSubStatus(subTok string, statusCode int) {
 		}
 		sub.LastPushStatus = statusCode
 		sub.LastPushAt = &now
+		if successful {
+			sub.PushCount++
+			appendEvent(tx.Bucket(bucketBrowserEvents), subTok, now) //nolint:errcheck
+		}
 		updated, err := json.Marshal(sub)
 		if err != nil {
 			return err
@@ -1599,18 +1627,20 @@ func handleFormSend(w http.ResponseWriter, r *http.Request) {
 
 	var ep sendEndpRecord
 	var found bool
+	var endpToken string
 	db.View(func(tx *bolt.Tx) error {
-		endpToken := tx.Bucket(bucketFormTokens).Get(formBucketKey(username, formToken))
-		if endpToken == nil {
+		endpTokenBytes := tx.Bucket(bucketFormTokens).Get(formBucketKey(username, formToken))
+		if endpTokenBytes == nil {
 			return nil
 		}
-		epData := tx.Bucket(bucketSendEndps).Get(endpToken)
+		epData := tx.Bucket(bucketSendEndps).Get(endpTokenBytes)
 		if epData == nil {
 			return nil
 		}
 		if err := json.Unmarshal(epData, &ep); err != nil {
 			return nil
 		}
+		endpToken = string(endpTokenBytes)
 		found = true
 		return nil
 	})
@@ -1706,14 +1736,10 @@ func handleFormSend(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			defer resp.Body.Close()
-			updateSubStatus(subTok, resp.StatusCode)
 			gone := resp.StatusCode == 410 || resp.StatusCode == 404
-			ch <- sendResult{
-				token:      subTok,
-				sent:       !gone && resp.StatusCode < 400,
-				gone:       gone,
-				statusCode: resp.StatusCode,
-			}
+			successful := !gone && resp.StatusCode < 400
+			updateSubStatus(subTok, resp.StatusCode, successful)
+			ch <- sendResult{token: subTok, sent: successful, gone: gone, statusCode: resp.StatusCode}
 		}(tok)
 	}
 
@@ -1729,8 +1755,79 @@ func handleFormSend(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	nowForm := time.Now()
+	db.Update(func(tx *bolt.Tx) error { //nolint:errcheck
+		data := tx.Bucket(bucketSendEndps).Get([]byte(endpToken))
+		if data == nil {
+			return nil
+		}
+		var rec sendEndpRecord
+		if err := json.Unmarshal(data, &rec); err != nil {
+			return err
+		}
+		rec.FormCount++
+		updated, err := json.Marshal(rec)
+		if err != nil {
+			return err
+		}
+		if err := tx.Bucket(bucketSendEndps).Put([]byte(endpToken), updated); err != nil {
+			return err
+		}
+		return appendEvent(tx.Bucket(bucketFormEvents), endpToken, nowForm)
+	})
+
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]int{"sent": sent, "failed": failed})
+}
+
+// --- Event helpers ---
+
+// eventKey builds a BoltDB key: <hex-token(32 bytes)> + 0x00 + <big-endian uint64 nanoseconds(8 bytes)>.
+// Keys sort chronologically within a token prefix, enabling efficient range scans.
+func eventKey(token string, nanos int64) []byte {
+	key := make([]byte, 41)
+	copy(key[:32], token)
+	key[32] = 0x00
+	binary.BigEndian.PutUint64(key[33:], uint64(nanos))
+	return key
+}
+
+// appendEvent records a timestamp event for token in bucket b, then prunes entries
+// older than 2 hours to keep storage bounded.
+func appendEvent(b *bolt.Bucket, token string, now time.Time) error {
+	if err := b.Put(eventKey(token, now.UnixNano()), nil); err != nil {
+		return err
+	}
+	prefix := append([]byte(token), 0x00)
+	cutoff := now.Add(-2 * time.Hour).UnixNano()
+	c := b.Cursor()
+	var toDelete [][]byte
+	for k, _ := c.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, _ = c.Next() {
+		if len(k) < 41 {
+			continue
+		}
+		if int64(binary.BigEndian.Uint64(k[33:])) < cutoff {
+			toDelete = append(toDelete, append([]byte{}, k...))
+		} else {
+			break // keys are sorted; no older entries remain
+		}
+	}
+	for _, k := range toDelete {
+		b.Delete(k) //nolint:errcheck
+	}
+	return nil
+}
+
+// countRecentEvents counts events for token in bucket b that occurred within the last d.
+func countRecentEvents(b *bolt.Bucket, token string, d time.Duration) int64 {
+	prefix := append([]byte(token), 0x00)
+	seekKey := eventKey(token, time.Now().Add(-d).UnixNano())
+	c := b.Cursor()
+	var n int64
+	for k, _ := c.Seek(seekKey); k != nil && bytes.HasPrefix(k, prefix); k, _ = c.Next() {
+		n++
+	}
+	return n
 }
 
 // --- Send handler ---
@@ -1921,15 +2018,10 @@ func handleSend(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			defer resp.Body.Close()
-
-			updateSubStatus(subTok, resp.StatusCode)
 			gone := resp.StatusCode == 410 || resp.StatusCode == 404
-			ch <- sendResult{
-				token:      subTok,
-				sent:       !gone && resp.StatusCode < 400,
-				gone:       gone,
-				statusCode: resp.StatusCode,
-			}
+			successful := !gone && resp.StatusCode < 400
+			updateSubStatus(subTok, resp.StatusCode, successful)
+			ch <- sendResult{token: subTok, sent: successful, gone: gone, statusCode: resp.StatusCode}
 		}(tok)
 	}
 
@@ -1944,6 +2036,27 @@ func handleSend(w http.ResponseWriter, r *http.Request) {
 			failed++
 		}
 	}
+
+	now := time.Now()
+	db.Update(func(tx *bolt.Tx) error { //nolint:errcheck
+		data := tx.Bucket(bucketSendEndps).Get([]byte(endpToken))
+		if data == nil {
+			return nil
+		}
+		var rec sendEndpRecord
+		if err := json.Unmarshal(data, &rec); err != nil {
+			return err
+		}
+		rec.SendCount++
+		updated, err := json.Marshal(rec)
+		if err != nil {
+			return err
+		}
+		if err := tx.Bucket(bucketSendEndps).Put([]byte(endpToken), updated); err != nil {
+			return err
+		}
+		return appendEvent(tx.Bucket(bucketEndpEvents), endpToken, now)
+	})
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]int{"sent": sent, "failed": failed})
