@@ -103,6 +103,15 @@
 
     .btn-sm { padding: 5px 12px; font-size: 13px; }
 
+    .toggle-switch { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; user-select: none; }
+    .toggle-switch input { display: none; }
+    .toggle-track { width: 32px; height: 18px; background: var(--border); border-radius: 9px; position: relative; transition: background 0.2s; flex-shrink: 0; }
+    .toggle-switch input:checked + .toggle-track { background: var(--accent); }
+    .toggle-thumb { position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform 0.2s; }
+    .toggle-switch input:checked + .toggle-track .toggle-thumb { transform: translateX(14px); }
+    .toggle-switch input:disabled + .toggle-track { opacity: 0.4; }
+    .toggle-switch.loading { opacity: 0.5; pointer-events: none; }
+
     /* List items */
     .list-item {
       background: var(--surface); border: 1px solid var(--border);
@@ -295,12 +304,48 @@
       <a href="/">Register or join a profile</a>
     </div>
 
+    <div id="guest-view" style="display:none">
+      <div class="section">
+        <div class="section-header">
+          <div class="section-title">Subscribed</div>
+        </div>
+        <p style="color: var(--muted); font-size: 15px; margin-bottom: 16px;">
+          You are subscribed to push notifications from <strong>{{ .Username }}</strong>.
+          The profile owner can add you to their notification endpoints.
+        </p>
+        <button class="btn btn-danger" id="btn-unsubscribe">Unsubscribe</button>
+      </div>
+    </div>
+
+    <div id="subscribe-view" style="display:none">
+      <div class="section">
+        <div class="section-header">
+          <div class="section-title">Subscribe</div>
+        </div>
+        <p style="color: var(--muted); font-size: 15px; margin-bottom: 16px;">
+          Subscribe to receive push notifications from <strong>{{ .Username }}</strong>.
+        </p>
+        <div style="display:flex; gap: 8px; align-items: center; margin-bottom: 12px;">
+          <input type="text" id="subscribe-name" class="item-label-input" placeholder="Your name (optional)" maxlength="64" style="max-width: 220px; font-size: 14px; padding: 6px 10px;">
+          <button class="btn btn-accent" id="btn-subscribe">Subscribe</button>
+        </div>
+      </div>
+    </div>
+
     <div id="main">
       <!-- Browsers section -->
       <div class="section">
         <div class="section-header">
           <div class="section-title">Browsers</div>
-          <button class="btn-accent btn-sm" id="btn-link-browser">Link new browser</button>
+          <div style="display:flex; gap: 10px; align-items: center;">
+            <label class="toggle-switch loading" id="toggle-guest-signups" title="Allow new browsers to subscribe as guests">
+              <input type="checkbox" id="guest-signups-checkbox" disabled>
+              <div class="toggle-track"><div class="toggle-thumb"></div></div>
+              <span style="font-size: 12px; color: var(--muted); white-space: nowrap;">Guest signups</span>
+            </label>
+            <button class="btn-ghost btn-sm" id="btn-refresh-browsers" title="Refresh browser list">&#8635;</button>
+            <button class="btn-accent btn-sm" id="btn-link-browser">Link new browser</button>
+          </div>
         </div>
 
         <div id="link-code-panel">
@@ -375,7 +420,7 @@
 
         const sub = await reg.pushManager.getSubscription();
         if (!sub) {
-          showAuthError('This browser has no push subscription. Register or join first.');
+          showSubscribeView();
           return;
         }
         myEndpoint = sub.endpoint;
@@ -388,7 +433,7 @@
         const check = await res.json();
 
         if (!check.registered) {
-          showAuthError('This browser is not registered. Register or join first.');
+          showSubscribeView();
           return;
         }
         if (check.username !== username) {
@@ -396,12 +441,84 @@
           return;
         }
 
+        if (check.isGuest) {
+          showGuestView();
+          return;
+        }
+
         document.getElementById('loading-state').style.display = 'none';
         document.getElementById('main').style.display = 'block';
 
-        await Promise.all([loadBrowsers(), loadEndpoints()]);
+        await Promise.all([loadBrowsers(), loadEndpoints(), loadSettings()]);
       } catch (err) {
         showAuthError('Error: ' + err.message);
+      }
+    }
+
+    function showSubscribeView() {
+      document.getElementById('loading-state').style.display = 'none';
+      document.getElementById('subscribe-view').style.display = 'block';
+      document.getElementById('btn-subscribe').addEventListener('click', guestSubscribe);
+    }
+
+    function showGuestView() {
+      document.getElementById('loading-state').style.display = 'none';
+      document.getElementById('guest-view').style.display = 'block';
+      document.getElementById('btn-unsubscribe').addEventListener('click', guestUnsubscribe);
+    }
+
+    async function guestSubscribe() {
+      const btn = document.getElementById('btn-subscribe');
+      btn.disabled = true;
+      try {
+        const reg = await navigator.serviceWorker.ready;
+        const keyRes = await fetch('/api/vapid-public-key');
+        const { publicKey } = await keyRes.json();
+        let sub = await reg.pushManager.getSubscription();
+        if (!sub) {
+          sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(publicKey),
+          });
+        }
+        myEndpoint = sub.endpoint;
+
+        const nameVal = document.getElementById('subscribe-name').value.trim();
+        const res = await fetch(`/api/profile/${username}/subscribe`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ subscription: sub.toJSON(), label: nameVal || undefined }),
+        });
+        if (!res.ok) {
+          const text = await res.text();
+          throw new Error(text.trim() || res.statusText);
+        }
+        document.getElementById('subscribe-view').style.display = 'none';
+        showGuestView();
+      } catch (err) {
+        alert('Subscribe failed: ' + err.message);
+        btn.disabled = false;
+      }
+    }
+
+    async function guestUnsubscribe() {
+      if (!confirm('Unsubscribe from notifications from this profile?')) return;
+      const btn = document.getElementById('btn-unsubscribe');
+      btn.disabled = true;
+      try {
+        const res = await fetch(`/api/profile/${username}/subscribe`, {
+          method: 'DELETE',
+          headers: { 'X-Browser-Endpoint': myEndpoint },
+        });
+        if (!res.ok) throw new Error(await res.text());
+        const reg = await navigator.serviceWorker.ready;
+        const sub = await reg.pushManager.getSubscription();
+        if (sub) await sub.unsubscribe();
+        document.getElementById('guest-view').innerHTML =
+          '<div class="section"><p style="color: var(--muted); font-size: 15px;">You have unsubscribed.</p></div>';
+      } catch (err) {
+        alert('Unsubscribe failed: ' + err.message);
+        btn.disabled = false;
       }
     }
 
@@ -460,6 +577,13 @@
         const badge = document.createElement('span');
         badge.className = 'badge';
         badge.textContent = 'This browser';
+        topRow.appendChild(badge);
+      }
+
+      if (b.is_guest) {
+        const badge = document.createElement('span');
+        badge.className = 'badge';
+        badge.textContent = 'Guest';
         topRow.appendChild(badge);
       }
 
@@ -537,6 +661,42 @@
         }
       }
     }
+
+    // --- Settings ---
+
+    async function loadSettings() {
+      const res = await fetch(`/api/profile/${username}/settings`, {
+        headers: apiHeaders(false),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const chk = document.getElementById('guest-signups-checkbox');
+      const toggle = document.getElementById('toggle-guest-signups');
+      chk.checked = data.guestSignupsEnabled;
+      chk.disabled = false;
+      toggle.classList.remove('loading');
+    }
+
+    document.getElementById('guest-signups-checkbox').addEventListener('change', async function () {
+      this.disabled = true;
+      try {
+        const res = await fetch(`/api/profile/${username}/settings`, {
+          method: 'PUT',
+          headers: apiHeaders(true),
+          body: JSON.stringify({ guestSignupsEnabled: this.checked }),
+        });
+        if (!res.ok) throw new Error(await res.text());
+      } catch (err) {
+        this.checked = !this.checked; // revert
+        alert('Failed to save setting: ' + err.message);
+      } finally {
+        this.disabled = false;
+      }
+    });
+
+    // --- Refresh browsers ---
+
+    document.getElementById('btn-refresh-browsers').addEventListener('click', () => loadBrowsers());
 
     // --- Link code ---
 

@@ -24,10 +24,11 @@ import (
 var staticFiles embed.FS
 
 var (
-	db          *bolt.DB
-	vapidPriv   string
-	vapidPub    string
-	profileTmpl *template.Template
+	db               *bolt.DB
+	vapidPriv        string
+	vapidPub         string
+	profileTmpl      *template.Template
+	sendNotification = webpush.SendNotification
 )
 
 var (
@@ -42,7 +43,8 @@ var (
 // --- Data types ---
 
 type homeRecord struct {
-	CreatedAt time.Time `json:"created_at"`
+	CreatedAt            time.Time `json:"created_at"`
+	GuestSignupsDisabled bool      `json:"guest_signups_disabled,omitempty"`
 }
 
 type subRecord struct {
@@ -50,6 +52,7 @@ type subRecord struct {
 	Username  string               `json:"username"`
 	Label     string               `json:"label"`
 	CreatedAt time.Time            `json:"created_at"`
+	IsGuest   bool                 `json:"is_guest,omitempty"`
 }
 
 type RequestFormat string
@@ -108,6 +111,7 @@ type browserInfo struct {
 	Label     string    `json:"label"`
 	CreatedAt time.Time `json:"created_at"`
 	IsCurrent bool      `json:"is_current"`
+	IsGuest   bool      `json:"is_guest,omitempty"`
 }
 
 type endpointInfo struct {
@@ -119,29 +123,22 @@ type endpointInfo struct {
 	Config        EndpointConfig `json:"config"`
 }
 
-func main() {
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8080"
-	}
-	dbPath := os.Getenv("DB_PATH")
-	if dbPath == "" {
-		dbPath = "webnotify.db"
-	}
-
+func initTemplates() error {
 	tmplData, err := staticFiles.ReadFile("static/profile.html")
 	if err != nil {
-		log.Fatal("profile template:", err)
+		return err
 	}
 	profileTmpl = template.Must(template.New("profile").Parse(string(tmplData)))
+	return nil
+}
 
-	db, err = bolt.Open(dbPath, 0600, nil)
+func initDB(path string) error {
+	var err error
+	db, err = bolt.Open(path, 0600, nil)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
-	defer db.Close()
-
-	err = db.Update(func(tx *bolt.Tx) error {
+	return db.Update(func(tx *bolt.Tx) error {
 		for _, b := range [][]byte{bucketHomes, bucketSubs, bucketEndpIdx, bucketSendEndps, bucketPaircodes, bucketVapid} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 				return err
@@ -170,10 +167,9 @@ func main() {
 		}
 		return nil
 	})
-	if err != nil {
-		log.Fatal("DB init:", err)
-	}
+}
 
+func newMux() *http.ServeMux {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /{$}", handleIndex)
@@ -187,6 +183,12 @@ func main() {
 
 	mux.HandleFunc("GET /{username}", handleProfilePage)
 
+	mux.HandleFunc("POST /api/profile/{username}/subscribe", handleGuestSubscribe)
+	mux.HandleFunc("DELETE /api/profile/{username}/subscribe", handleGuestUnsubscribe)
+
+	mux.HandleFunc("GET /api/profile/{username}/settings", handleGetSettings)
+	mux.HandleFunc("PUT /api/profile/{username}/settings", handleUpdateSettings)
+
 	mux.HandleFunc("POST /api/profile/{username}/link-code", handleLinkCode)
 	mux.HandleFunc("GET /api/profile/{username}/browsers", handleListBrowsers)
 	mux.HandleFunc("PATCH /api/profile/{username}/browsers/{subToken}", handleUpdateBrowser)
@@ -199,8 +201,29 @@ func main() {
 
 	mux.HandleFunc("POST /api/send/{endpointToken}", handleSend)
 
+	return mux
+}
+
+func main() {
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8080"
+	}
+	dbPath := os.Getenv("DB_PATH")
+	if dbPath == "" {
+		dbPath = "webnotify.db"
+	}
+
+	if err := initTemplates(); err != nil {
+		log.Fatal("profile template:", err)
+	}
+	if err := initDB(dbPath); err != nil {
+		log.Fatal("DB init:", err)
+	}
+	defer db.Close()
+
 	log.Printf("Listening on :%s", port)
-	log.Fatal(http.ListenAndServe(":"+port, mux))
+	log.Fatal(http.ListenAndServe(":"+port, newMux()))
 }
 
 // --- Static handlers ---
@@ -258,6 +281,7 @@ func handleCheckBrowser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var username string
+	var isGuest bool
 	db.View(func(tx *bolt.Tx) error {
 		subToken := tx.Bucket(bucketEndpIdx).Get([]byte(req.Endpoint))
 		if subToken == nil {
@@ -272,12 +296,13 @@ func handleCheckBrowser(w http.ResponseWriter, r *http.Request) {
 			return nil
 		}
 		username = sub.Username
+		isGuest = sub.IsGuest
 		return nil
 	})
 
 	w.Header().Set("Content-Type", "application/json")
 	if username != "" {
-		json.NewEncoder(w).Encode(map[string]interface{}{"registered": true, "username": username})
+		json.NewEncoder(w).Encode(map[string]interface{}{"registered": true, "username": username, "isGuest": isGuest})
 	} else {
 		json.NewEncoder(w).Encode(map[string]interface{}{"registered": false})
 	}
@@ -491,7 +516,7 @@ func authBrowser(w http.ResponseWriter, r *http.Request, username string) string
 		if err := json.Unmarshal(subData, &sub); err != nil {
 			return nil
 		}
-		if sub.Username == username {
+		if sub.Username == username && !sub.IsGuest {
 			subToken = string(tok)
 		}
 		return nil
@@ -554,6 +579,7 @@ func handleListBrowsers(w http.ResponseWriter, r *http.Request) {
 				Label:     sub.Label,
 				CreatedAt: sub.CreatedAt,
 				IsCurrent: string(k) == currentSubToken,
+				IsGuest:   sub.IsGuest,
 			})
 			return nil
 		})
@@ -664,11 +690,11 @@ func handleDeleteBrowser(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 
-		// Check if any browsers remain for this user
+		// Check if any non-guest browsers remain for this user
 		remaining := 0
 		tx.Bucket(bucketSubs).ForEach(func(_, v []byte) error {
 			var s subRecord
-			if json.Unmarshal(v, &s) == nil && s.Username == username {
+			if json.Unmarshal(v, &s) == nil && s.Username == username && !s.IsGuest {
 				remaining++
 			}
 			return nil
@@ -677,7 +703,7 @@ func handleDeleteBrowser(w http.ResponseWriter, r *http.Request) {
 			return nil
 		}
 
-		// No browsers left — free the username
+		// No owner browsers left — free the username
 		if err := tx.Bucket(bucketHomes).Delete([]byte(username)); err != nil {
 			return err
 		}
@@ -694,6 +720,21 @@ func handleDeleteBrowser(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 		}
+		// Sweep any remaining guest subRecords for this username
+		var guestTokens [][]byte
+		tx.Bucket(bucketSubs).ForEach(func(k, v []byte) error {
+			var s subRecord
+			if json.Unmarshal(v, &s) == nil && s.Username == username && s.IsGuest {
+				guestTokens = append(guestTokens, append([]byte{}, k...))
+				tx.Bucket(bucketEndpIdx).Delete([]byte(s.Sub.Endpoint))
+			}
+			return nil
+		})
+		for _, k := range guestTokens {
+			if err := tx.Bucket(bucketSubs).Delete(k); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 
@@ -707,6 +748,209 @@ func handleDeleteBrowser(w http.ResponseWriter, r *http.Request) {
 			log.Printf("delete browser error: %v", err)
 			http.Error(w, "server error", 500)
 		}
+		return
+	}
+	w.WriteHeader(204)
+}
+
+func handleGuestSubscribe(w http.ResponseWriter, r *http.Request) {
+	username := r.PathValue("username")
+
+	var req struct {
+		Subscription webpush.Subscription `json:"subscription"`
+		Label        string               `json:"label"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Subscription.Endpoint == "" {
+		http.Error(w, "invalid request", 400)
+		return
+	}
+
+	var profileExists, guestSignupsDisabled bool
+	db.View(func(tx *bolt.Tx) error {
+		data := tx.Bucket(bucketHomes).Get([]byte(username))
+		if data == nil {
+			return nil
+		}
+		profileExists = true
+		var rec homeRecord
+		if json.Unmarshal(data, &rec) == nil {
+			guestSignupsDisabled = rec.GuestSignupsDisabled
+		}
+		return nil
+	})
+	if !profileExists {
+		http.Error(w, "profile not found", 404)
+		return
+	}
+	if guestSignupsDisabled {
+		http.Error(w, "guest signups are disabled for this profile", 403)
+		return
+	}
+
+	subToken, err := generateToken()
+	if err != nil {
+		http.Error(w, "server error", 500)
+		return
+	}
+
+	label := strings.TrimSpace(req.Label)
+	if label == "" {
+		label = labelFromUA(r.Header.Get("User-Agent"))
+	}
+	now := time.Now()
+
+	err = db.Update(func(tx *bolt.Tx) error {
+		if tx.Bucket(bucketEndpIdx).Get([]byte(req.Subscription.Endpoint)) != nil {
+			return fmt.Errorf("already registered")
+		}
+		subData, _ := json.Marshal(subRecord{
+			Sub:       req.Subscription,
+			Username:  username,
+			Label:     label,
+			CreatedAt: now,
+			IsGuest:   true,
+		})
+		if err := tx.Bucket(bucketSubs).Put([]byte(subToken), subData); err != nil {
+			return err
+		}
+		return tx.Bucket(bucketEndpIdx).Put([]byte(req.Subscription.Endpoint), []byte(subToken))
+	})
+
+	if err != nil {
+		if err.Error() == "already registered" {
+			http.Error(w, "this browser is already subscribed to a profile", 409)
+			return
+		}
+		log.Printf("guest subscribe error: %v", err)
+		http.Error(w, "server error", 500)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	json.NewEncoder(w).Encode(map[string]string{"username": username})
+}
+
+func handleGuestUnsubscribe(w http.ResponseWriter, r *http.Request) {
+	username := r.PathValue("username")
+
+	endpoint := r.Header.Get("X-Browser-Endpoint")
+	if endpoint == "" {
+		http.Error(w, "missing X-Browser-Endpoint header", 403)
+		return
+	}
+
+	var subToken string
+	var sub subRecord
+	db.View(func(tx *bolt.Tx) error {
+		tok := tx.Bucket(bucketEndpIdx).Get([]byte(endpoint))
+		if tok == nil {
+			return nil
+		}
+		subData := tx.Bucket(bucketSubs).Get(tok)
+		if subData == nil {
+			return nil
+		}
+		if err := json.Unmarshal(subData, &sub); err != nil {
+			return nil
+		}
+		if sub.Username == username && sub.IsGuest {
+			subToken = string(tok)
+		}
+		return nil
+	})
+
+	if subToken == "" {
+		http.Error(w, "forbidden", 403)
+		return
+	}
+
+	err := db.Update(func(tx *bolt.Tx) error {
+		if err := tx.Bucket(bucketEndpIdx).Delete([]byte(endpoint)); err != nil {
+			return err
+		}
+		if err := tx.Bucket(bucketSubs).Delete([]byte(subToken)); err != nil {
+			return err
+		}
+		// Remove from any send_endpoints that reference this subToken
+		return tx.Bucket(bucketSendEndps).ForEach(func(k, v []byte) error {
+			var ep sendEndpRecord
+			if err := json.Unmarshal(v, &ep); err != nil || ep.Username != username {
+				return nil
+			}
+			newTokens := make([]string, 0, len(ep.BrowserTokens))
+			changed := false
+			for _, bt := range ep.BrowserTokens {
+				if bt == subToken {
+					changed = true
+				} else {
+					newTokens = append(newTokens, bt)
+				}
+			}
+			if !changed {
+				return nil
+			}
+			ep.BrowserTokens = newTokens
+			updated, _ := json.Marshal(ep)
+			return tx.Bucket(bucketSendEndps).Put(k, updated)
+		})
+	})
+
+	if err != nil {
+		log.Printf("guest unsubscribe error: %v", err)
+		http.Error(w, "server error", 500)
+		return
+	}
+	w.WriteHeader(204)
+}
+
+func handleGetSettings(w http.ResponseWriter, r *http.Request) {
+	username := r.PathValue("username")
+	if authBrowser(w, r, username) == "" {
+		return
+	}
+	var rec homeRecord
+	db.View(func(tx *bolt.Tx) error {
+		data := tx.Bucket(bucketHomes).Get([]byte(username))
+		if data != nil {
+			json.Unmarshal(data, &rec)
+		}
+		return nil
+	})
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]bool{
+		"guestSignupsEnabled": !rec.GuestSignupsDisabled,
+	})
+}
+
+func handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
+	username := r.PathValue("username")
+	if authBrowser(w, r, username) == "" {
+		return
+	}
+	var req struct {
+		GuestSignupsEnabled bool `json:"guestSignupsEnabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid request", 400)
+		return
+	}
+	err := db.Update(func(tx *bolt.Tx) error {
+		data := tx.Bucket(bucketHomes).Get([]byte(username))
+		if data == nil {
+			return fmt.Errorf("not found")
+		}
+		var rec homeRecord
+		if err := json.Unmarshal(data, &rec); err != nil {
+			return err
+		}
+		rec.GuestSignupsDisabled = !req.GuestSignupsEnabled
+		updated, _ := json.Marshal(rec)
+		return tx.Bucket(bucketHomes).Put([]byte(username), updated)
+	})
+	if err != nil {
+		log.Printf("update settings error: %v", err)
+		http.Error(w, "server error", 500)
 		return
 	}
 	w.WriteHeader(204)
@@ -1161,7 +1405,7 @@ func handleSend(w http.ResponseWriter, r *http.Request) {
 				"tag":   resolved["tag"],
 			})
 
-			resp, err := webpush.SendNotification(payload, &sub.Sub, &webpush.Options{
+			resp, err := sendNotification(payload, &sub.Sub, &webpush.Options{
 				VAPIDPublicKey:  vapidPub,
 				VAPIDPrivateKey: vapidPriv,
 				TTL:             ttl,
