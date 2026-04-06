@@ -152,6 +152,8 @@
       white-space: nowrap;
     }
 
+    .browser-dead { opacity: 0.45; }
+
     /* Link code panel */
     #link-code-panel {
       display: none;
@@ -355,6 +357,7 @@
           <div class="link-code-hint">Go to WebNotify on another browser and click "Join existing profile"</div>
         </div>
 
+        <button class="btn-danger btn-sm" id="btn-prune-browsers" style="display:none; margin-bottom:10px;">Prune dead browsers</button>
         <div id="browsers-list"></div>
       </div>
 
@@ -536,6 +539,8 @@
     function renderBrowsers(browsers) {
       const list = document.getElementById('browsers-list');
       list.innerHTML = '';
+      const hasDead = browsers.some(b => b.last_push_status === 410 || b.last_push_status === 404);
+      document.getElementById('btn-prune-browsers').style.display = hasDead ? '' : 'none';
       if (!browsers.length) {
         const empty = document.createElement('p');
         empty.className = 'empty-state';
@@ -552,6 +557,8 @@
       const item = document.createElement('div');
       item.className = 'list-item';
       item.dataset.token = b.token;
+      const isDead = b.last_push_status === 410 || b.last_push_status === 404;
+      if (isDead) item.classList.add('browser-dead');
 
       const row = document.createElement('div');
       row.className = 'item-row';
@@ -591,7 +598,14 @@
 
       const meta = document.createElement('div');
       meta.className = 'item-meta';
-      meta.textContent = 'Added ' + formatDate(b.created_at);
+      const metaParts = ['Added ' + formatDate(b.created_at)];
+      if (!b.last_push_status) {
+        metaParts.push('Never sent');
+      } else {
+        const statusStr = b.last_push_status + (isDead ? ' (dead)' : '');
+        metaParts.push('Last push: ' + statusStr + (b.last_push_at ? ' · ' + formatDate(b.last_push_at) : ''));
+      }
+      meta.textContent = metaParts.join(' · ');
       left.appendChild(meta);
 
       const actions = document.createElement('div');
@@ -697,6 +711,21 @@
     // --- Refresh browsers ---
 
     document.getElementById('btn-refresh-browsers').addEventListener('click', () => loadBrowsers());
+
+    // --- Prune dead browsers ---
+
+    document.getElementById('btn-prune-browsers').addEventListener('click', async () => {
+      const n = allBrowsers.filter(b => b.last_push_status === 410 || b.last_push_status === 404).length;
+      if (!confirm(`Delete ${n} dead browser${n === 1 ? '' : 's'}?`)) return;
+      const res = await fetch(`/api/profile/${username}/browsers`, {
+        method: 'DELETE',
+        headers: apiHeaders(false),
+      });
+      if (res.ok) {
+        await loadBrowsers();
+        await loadEndpoints();
+      }
+    });
 
     // --- Link code ---
 

@@ -50,11 +50,13 @@ type homeRecord struct {
 }
 
 type subRecord struct {
-	Sub       webpush.Subscription `json:"sub"`
-	Username  string               `json:"username"`
-	Label     string               `json:"label"`
-	CreatedAt time.Time            `json:"created_at"`
-	IsGuest   bool                 `json:"is_guest,omitempty"`
+	Sub            webpush.Subscription `json:"sub"`
+	Username       string               `json:"username"`
+	Label          string               `json:"label"`
+	CreatedAt      time.Time            `json:"created_at"`
+	IsGuest        bool                 `json:"is_guest,omitempty"`
+	LastPushStatus int                  `json:"last_push_status,omitempty"`
+	LastPushAt     *time.Time           `json:"last_push_at,omitempty"`
 }
 
 type RequestFormat string
@@ -110,11 +112,20 @@ type pairCodeRecord struct {
 // --- API response types ---
 
 type browserInfo struct {
-	Token     string    `json:"token"`
-	Label     string    `json:"label"`
-	CreatedAt time.Time `json:"created_at"`
-	IsCurrent bool      `json:"is_current"`
-	IsGuest   bool      `json:"is_guest,omitempty"`
+	Token          string     `json:"token"`
+	Label          string     `json:"label"`
+	CreatedAt      time.Time  `json:"created_at"`
+	IsCurrent      bool       `json:"is_current"`
+	IsGuest        bool       `json:"is_guest,omitempty"`
+	LastPushStatus int        `json:"last_push_status"`
+	LastPushAt     *time.Time `json:"last_push_at,omitempty"`
+}
+
+type sendResult struct {
+	token      string
+	sent       bool
+	gone       bool // 410 or 404
+	statusCode int  // 0 = network error (no HTTP response)
 }
 
 type endpointInfo struct {
@@ -207,6 +218,7 @@ func newMux() *http.ServeMux {
 	mux.HandleFunc("GET /api/profile/{username}/browsers", handleListBrowsers)
 	mux.HandleFunc("PATCH /api/profile/{username}/browsers/{subToken}", handleUpdateBrowser)
 	mux.HandleFunc("DELETE /api/profile/{username}/browsers/{subToken}", handleDeleteBrowser)
+	mux.HandleFunc("DELETE /api/profile/{username}/browsers", handlePruneBrowsers)
 	mux.HandleFunc("GET /api/profile/{username}/endpoints", handleListEndpoints)
 	mux.HandleFunc("POST /api/profile/{username}/endpoints", handleCreateEndpoint)
 	mux.HandleFunc("PATCH /api/profile/{username}/endpoints/{endpointToken}", handleUpdateEndpoint)
@@ -592,11 +604,13 @@ func handleListBrowsers(w http.ResponseWriter, r *http.Request) {
 				return nil
 			}
 			browsers = append(browsers, browserInfo{
-				Token:     string(k),
-				Label:     sub.Label,
-				CreatedAt: sub.CreatedAt,
-				IsCurrent: string(k) == currentSubToken,
-				IsGuest:   sub.IsGuest,
+				Token:          string(k),
+				Label:          sub.Label,
+				CreatedAt:      sub.CreatedAt,
+				IsCurrent:      string(k) == currentSubToken,
+				IsGuest:        sub.IsGuest,
+				LastPushStatus: sub.LastPushStatus,
+				LastPushAt:     sub.LastPushAt,
 			})
 			return nil
 		})
@@ -768,6 +782,81 @@ func handleDeleteBrowser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(204)
+}
+
+func handlePruneBrowsers(w http.ResponseWriter, r *http.Request) {
+	username := r.PathValue("username")
+	if authBrowser(w, r, username) == "" {
+		return
+	}
+
+	var pruned int
+	err := db.Update(func(tx *bolt.Tx) error {
+		var deadTokens [][]byte
+		tx.Bucket(bucketSubs).ForEach(func(k, v []byte) error {
+			var sub subRecord
+			if err := json.Unmarshal(v, &sub); err != nil || sub.Username != username {
+				return nil
+			}
+			if sub.LastPushStatus == 410 || sub.LastPushStatus == 404 {
+				deadTokens = append(deadTokens, append([]byte{}, k...))
+			}
+			return nil
+		})
+
+		for _, tok := range deadTokens {
+			if data := tx.Bucket(bucketSubs).Get(tok); data != nil {
+				var sub subRecord
+				if json.Unmarshal(data, &sub) == nil {
+					tx.Bucket(bucketEndpIdx).Delete([]byte(sub.Sub.Endpoint))
+				}
+			}
+			if err := tx.Bucket(bucketSubs).Delete(tok); err != nil {
+				return err
+			}
+		}
+
+		if len(deadTokens) > 0 {
+			deadSet := make(map[string]bool, len(deadTokens))
+			for _, t := range deadTokens {
+				deadSet[string(t)] = true
+			}
+			if err := tx.Bucket(bucketSendEndps).ForEach(func(k, v []byte) error {
+				var ep sendEndpRecord
+				if json.Unmarshal(v, &ep) != nil || ep.Username != username {
+					return nil
+				}
+				newTokens := make([]string, 0, len(ep.BrowserTokens))
+				changed := false
+				for _, bt := range ep.BrowserTokens {
+					if deadSet[bt] {
+						changed = true
+					} else {
+						newTokens = append(newTokens, bt)
+					}
+				}
+				if !changed {
+					return nil
+				}
+				ep.BrowserTokens = newTokens
+				updated, _ := json.Marshal(ep)
+				return tx.Bucket(bucketSendEndps).Put(k, updated)
+			}); err != nil {
+				return err
+			}
+		}
+
+		pruned = len(deadTokens)
+		return nil
+	})
+
+	if err != nil {
+		log.Printf("prune browsers error: %v", err)
+		http.Error(w, "server error", 500)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]int{"pruned": pruned})
 }
 
 func handleGuestSubscribe(w http.ResponseWriter, r *http.Request) {
@@ -1483,6 +1572,27 @@ func handleGetFormConfig(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(result)
 }
 
+func updateSubStatus(subTok string, statusCode int) {
+	now := time.Now()
+	db.Update(func(tx *bolt.Tx) error { //nolint:errcheck
+		data := tx.Bucket(bucketSubs).Get([]byte(subTok))
+		if data == nil {
+			return nil
+		}
+		var sub subRecord
+		if err := json.Unmarshal(data, &sub); err != nil {
+			return err
+		}
+		sub.LastPushStatus = statusCode
+		sub.LastPushAt = &now
+		updated, err := json.Marshal(sub)
+		if err != nil {
+			return err
+		}
+		return tx.Bucket(bucketSubs).Put([]byte(subTok), updated)
+	})
+}
+
 func handleFormSend(w http.ResponseWriter, r *http.Request) {
 	username := r.PathValue("username")
 	formToken := r.PathValue("formToken")
@@ -1551,11 +1661,6 @@ func handleFormSend(w http.ResponseWriter, r *http.Request) {
 		topic = topic[:32]
 	}
 
-	type sendResult struct {
-		token string
-		sent  bool
-		gone  bool
-	}
 	ch := make(chan sendResult, len(ep.BrowserTokens))
 
 	var wg sync.WaitGroup
@@ -1571,7 +1676,11 @@ func handleFormSend(w http.ResponseWriter, r *http.Request) {
 				}
 				return json.Unmarshal(data, &sub)
 			}); err != nil {
-				ch <- sendResult{subTok, false, false}
+				ch <- sendResult{token: subTok, sent: false, gone: false, statusCode: 0}
+				return
+			}
+			if sub.LastPushStatus == 410 || sub.LastPushStatus == 404 {
+				ch <- sendResult{token: subTok, sent: false, gone: false, statusCode: sub.LastPushStatus}
 				return
 			}
 			title := resolved["title"]
@@ -1593,25 +1702,18 @@ func handleFormSend(w http.ResponseWriter, r *http.Request) {
 				Topic:           topic,
 			})
 			if err != nil {
-				ch <- sendResult{subTok, false, false}
+				ch <- sendResult{token: subTok, sent: false, gone: false, statusCode: 0}
 				return
 			}
 			defer resp.Body.Close()
-			if resp.StatusCode == 410 || resp.StatusCode == 404 {
-				db.Update(func(tx *bolt.Tx) error {
-					subData := tx.Bucket(bucketSubs).Get([]byte(subTok))
-					if subData != nil {
-						var s subRecord
-						if json.Unmarshal(subData, &s) == nil {
-							tx.Bucket(bucketEndpIdx).Delete([]byte(s.Sub.Endpoint))
-						}
-					}
-					return tx.Bucket(bucketSubs).Delete([]byte(subTok))
-				})
-				ch <- sendResult{subTok, false, true}
-				return
+			updateSubStatus(subTok, resp.StatusCode)
+			gone := resp.StatusCode == 410 || resp.StatusCode == 404
+			ch <- sendResult{
+				token:      subTok,
+				sent:       !gone && resp.StatusCode < 400,
+				gone:       gone,
+				statusCode: resp.StatusCode,
 			}
-			ch <- sendResult{subTok, resp.StatusCode < 400, false}
 		}(tok)
 	}
 
@@ -1768,11 +1870,6 @@ func handleSend(w http.ResponseWriter, r *http.Request) {
 		topic = topic[:32]
 	}
 
-	type sendResult struct {
-		token string
-		sent  bool
-		gone  bool // 410/404 — subscription should be removed from endpoint
-	}
 	ch := make(chan sendResult, len(ep.BrowserTokens))
 
 	var wg sync.WaitGroup
@@ -1788,7 +1885,12 @@ func handleSend(w http.ResponseWriter, r *http.Request) {
 				}
 				return json.Unmarshal(data, &sub)
 			}); err != nil {
-				ch <- sendResult{subTok, false, false}
+				ch <- sendResult{token: subTok, sent: false, gone: false, statusCode: 0}
+				return
+			}
+
+			if sub.LastPushStatus == 410 || sub.LastPushStatus == 404 {
+				ch <- sendResult{token: subTok, sent: false, gone: false, statusCode: sub.LastPushStatus}
 				return
 			}
 
@@ -1815,26 +1917,19 @@ func handleSend(w http.ResponseWriter, r *http.Request) {
 			})
 			if err != nil {
 				log.Printf("push send error for %s: %v", subTok, err)
-				ch <- sendResult{subTok, false, false}
+				ch <- sendResult{token: subTok, sent: false, gone: false, statusCode: 0}
 				return
 			}
 			defer resp.Body.Close()
 
-			if resp.StatusCode == 410 || resp.StatusCode == 404 {
-				db.Update(func(tx *bolt.Tx) error {
-					subData := tx.Bucket(bucketSubs).Get([]byte(subTok))
-					if subData != nil {
-						var s subRecord
-						if json.Unmarshal(subData, &s) == nil {
-							tx.Bucket(bucketEndpIdx).Delete([]byte(s.Sub.Endpoint))
-						}
-					}
-					return tx.Bucket(bucketSubs).Delete([]byte(subTok))
-				})
-				ch <- sendResult{subTok, false, true}
-				return
+			updateSubStatus(subTok, resp.StatusCode)
+			gone := resp.StatusCode == 410 || resp.StatusCode == 404
+			ch <- sendResult{
+				token:      subTok,
+				sent:       !gone && resp.StatusCode < 400,
+				gone:       gone,
+				statusCode: resp.StatusCode,
 			}
-			ch <- sendResult{subTok, resp.StatusCode < 400, false}
 		}(tok)
 	}
 
@@ -1842,42 +1937,12 @@ func handleSend(w http.ResponseWriter, r *http.Request) {
 	close(ch)
 
 	sent, failed := 0, 0
-	var goneTokens []string
 	for sr := range ch {
 		if sr.sent {
 			sent++
 		} else {
 			failed++
-			if sr.gone {
-				goneTokens = append(goneTokens, sr.token)
-			}
 		}
-	}
-
-	if len(goneTokens) > 0 {
-		goneSet := make(map[string]bool, len(goneTokens))
-		for _, t := range goneTokens {
-			goneSet[t] = true
-		}
-		db.Update(func(tx *bolt.Tx) error {
-			epData := tx.Bucket(bucketSendEndps).Get([]byte(endpToken))
-			if epData == nil {
-				return nil
-			}
-			var ep2 sendEndpRecord
-			if err := json.Unmarshal(epData, &ep2); err != nil {
-				return nil
-			}
-			newTokens := make([]string, 0, len(ep2.BrowserTokens))
-			for _, t := range ep2.BrowserTokens {
-				if !goneSet[t] {
-					newTokens = append(newTokens, t)
-				}
-			}
-			ep2.BrowserTokens = newTokens
-			updated, _ := json.Marshal(ep2)
-			return tx.Bucket(bucketSendEndps).Put([]byte(endpToken), updated)
-		})
 	}
 
 	w.Header().Set("Content-Type", "application/json")
