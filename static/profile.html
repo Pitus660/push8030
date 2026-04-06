@@ -858,6 +858,18 @@
       curlBlock.appendChild(curlCopy);
       extra.appendChild(curlBlock);
 
+      // Web Form
+      const formLabel = document.createElement('div');
+      formLabel.className = 'field-label';
+      formLabel.textContent = 'Web Form';
+      extra.appendChild(formLabel);
+
+      const formSection = document.createElement('div');
+      formSection.dataset.formSection = '1';
+      formSection.style.marginBottom = '14px';
+      renderFormSection(ep, formSection);
+      extra.appendChild(formSection);
+
       // Target browsers
       if (allBrowsers.length > 0) {
         const browsersLabel = document.createElement('div');
@@ -1347,6 +1359,129 @@
       if (authValue) cfg.auth_value = authValue.value || '';
 
       return cfg;
+    }
+
+    function renderFormSection(ep, container) {
+      container.innerHTML = '';
+      if (ep.form_url) {
+        // Slug edit row: base URL prefix + editable slug
+        const slugRow = document.createElement('div');
+        slugRow.style.cssText = 'display:flex; align-items:center; gap:6px; margin-bottom:8px; flex-wrap:wrap;';
+
+        const urlObj = new URL(ep.form_url);
+        const base = urlObj.origin + '/' + username + '/';
+        const currentSlug = urlObj.pathname.split('/').filter(Boolean).pop();
+
+        const baseLabel = document.createElement('span');
+        baseLabel.style.cssText = 'font-family:"SF Mono","Fira Code",monospace; font-size:12px; color:var(--muted); white-space:nowrap;';
+        baseLabel.textContent = base;
+        slugRow.appendChild(baseLabel);
+
+        const slugInput = document.createElement('input');
+        slugInput.type = 'text';
+        slugInput.value = currentSlug;
+        slugInput.style.cssText = 'background:var(--code-bg); border:1px solid var(--border); border-radius:5px; color:var(--text); font-family:"SF Mono","Fira Code",monospace; font-size:12px; padding:4px 8px; outline:none; width:180px;';
+        slugInput.addEventListener('focus', () => slugInput.style.borderColor = 'var(--accent)');
+        slugInput.addEventListener('blur', () => slugInput.style.borderColor = 'var(--border)');
+
+        const slugErr = document.createElement('span');
+        slugErr.style.cssText = 'font-size:12px; color:var(--error); display:none;';
+        slugRow.appendChild(slugInput);
+        slugRow.appendChild(slugErr);
+        container.appendChild(slugRow);
+
+        async function saveSlug() {
+          const newSlug = slugInput.value.trim();
+          if (!newSlug || newSlug === currentSlug) return;
+          slugInput.disabled = true;
+          slugErr.style.display = 'none';
+          try {
+            const res = await fetch(`/api/profile/${username}/endpoints/${ep.token}/form`, {
+              method: 'PATCH',
+              headers: apiHeaders(true),
+              body: JSON.stringify({ token: newSlug }),
+            });
+            if (!res.ok) {
+              const msg = await res.text();
+              slugErr.textContent = msg.trim();
+              slugErr.style.display = 'inline';
+              slugInput.value = currentSlug;
+            } else {
+              const data = await res.json();
+              ep.form_url = data.form_url;
+              renderFormSection(ep, container);
+            }
+          } catch (err) {
+            slugErr.textContent = 'Save failed';
+            slugErr.style.display = 'inline';
+            slugInput.value = currentSlug;
+          } finally {
+            slugInput.disabled = false;
+          }
+        }
+
+        slugInput.addEventListener('blur', saveSlug);
+        slugInput.addEventListener('keydown', e => {
+          if (e.key === 'Enter') { e.preventDefault(); slugInput.blur(); }
+          if (e.key === 'Escape') { slugInput.value = currentSlug; slugInput.blur(); }
+        });
+
+        // Full URL row
+        const urlRow = document.createElement('div');
+        urlRow.className = 'url-row';
+        urlRow.style.marginBottom = '8px';
+        const urlBox = document.createElement('div');
+        urlBox.className = 'url-box';
+        urlBox.textContent = ep.form_url;
+        const copyBtn = document.createElement('button');
+        copyBtn.className = 'btn-copy';
+        copyBtn.textContent = 'Copy';
+        copyBtn.addEventListener('click', () => copyText(ep.form_url, copyBtn));
+        urlRow.appendChild(urlBox);
+        urlRow.appendChild(copyBtn);
+        container.appendChild(urlRow);
+
+        const disableBtn = document.createElement('button');
+        disableBtn.className = 'btn-danger btn-sm';
+        disableBtn.textContent = 'Disable form';
+        disableBtn.addEventListener('click', async () => {
+          disableBtn.disabled = true;
+          try {
+            const res = await fetch(`/api/profile/${username}/endpoints/${ep.token}/form`, {
+              method: 'DELETE',
+              headers: apiHeaders(false),
+            });
+            if (!res.ok) throw new Error(await res.text());
+            ep.form_url = '';
+            renderFormSection(ep, container);
+          } catch (err) {
+            alert('Error: ' + err.message);
+            disableBtn.disabled = false;
+          }
+        });
+        container.appendChild(disableBtn);
+      } else {
+        const enableBtn = document.createElement('button');
+        enableBtn.className = 'btn-ghost btn-sm';
+        enableBtn.textContent = 'Enable web form';
+        enableBtn.addEventListener('click', async () => {
+          enableBtn.disabled = true;
+          try {
+            const res = await fetch(`/api/profile/${username}/endpoints/${ep.token}/form`, {
+              method: 'POST',
+              headers: apiHeaders(false),
+            });
+            if (!res.ok) throw new Error(await res.text());
+            const data = await res.json();
+            ep.form_url = data.form_url;
+            renderFormSection(ep, container);
+          } catch (err) {
+            alert('Error: ' + err.message);
+            enableBtn.disabled = false;
+          }
+        });
+        container.appendChild(enableBtn);
+      }
     }
 
     async function saveEndpointConfig(ep, panel, savedMsg) {

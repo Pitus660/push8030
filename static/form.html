@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Send notification — WebNotify</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #0f1117;
+      --surface: #1a1d27;
+      --border: #2e3147;
+      --text: #e8eaf0;
+      --muted: #7c8099;
+      --accent: #6c63ff;
+      --accent-hover: #7b74ff;
+      --success: #22c55e;
+      --error: #ef4444;
+      --code-bg: #0d0f18;
+      --radius: 10px;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+      min-height: 100vh;
+      padding: 40px 16px 80px;
+    }
+
+    .container { width: 100%; max-width: 520px; margin: 0 auto; }
+
+    .site-header {
+      display: flex; align-items: center; gap: 10px;
+      margin-bottom: 32px;
+    }
+    .logo-icon {
+      width: 32px; height: 32px;
+      background: var(--accent); border-radius: 7px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 16px; text-decoration: none;
+    }
+    .logo-link { font-size: 16px; font-weight: 700; color: var(--text); text-decoration: none; }
+    .logo-link:hover { color: var(--accent); }
+    .header-sep { color: var(--border); margin: 0 4px; }
+    .profile-name { font-size: 16px; font-weight: 600; color: var(--muted); }
+
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 28px;
+    }
+
+    .card-title {
+      font-size: 20px; font-weight: 700;
+      margin-bottom: 24px;
+    }
+
+    .field-group { margin-bottom: 18px; }
+
+    .field-label {
+      display: block;
+      font-size: 12px; font-weight: 600; color: var(--muted);
+      text-transform: uppercase; letter-spacing: 0.05em;
+      margin-bottom: 6px;
+    }
+
+    input[type="text"],
+    input[type="number"],
+    select,
+    textarea {
+      width: 100%;
+      background: var(--code-bg); border: 1px solid var(--border);
+      border-radius: 6px; color: var(--text); font-size: 14px;
+      padding: 8px 12px; outline: none;
+      font-family: inherit;
+    }
+    input[type="text"]:focus,
+    input[type="number"]:focus,
+    select:focus,
+    textarea:focus { border-color: var(--accent); }
+
+    textarea { resize: vertical; min-height: 80px; line-height: 1.5; }
+
+    select { cursor: pointer; }
+    select option { background: var(--surface); }
+
+    button {
+      cursor: pointer; border: none; border-radius: 7px;
+      font-size: 14px; font-weight: 600;
+      padding: 10px 20px;
+      transition: background 0.15s, transform 0.1s;
+    }
+    button:active { transform: scale(0.98); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+
+    .btn-accent { background: var(--accent); color: #fff; width: 100%; }
+    .btn-accent:hover:not(:disabled) { background: var(--accent-hover); }
+
+    .status {
+      margin-top: 16px;
+      padding: 12px 16px;
+      border-radius: 7px;
+      font-size: 14px; font-weight: 500;
+      display: none;
+    }
+    .status.success { background: #0f2d1a; color: var(--success); border: 1px solid #1a4a2a; }
+    .status.error   { background: #2d0f0f; color: var(--error);   border: 1px solid #4a1a1a; }
+
+    .spinner {
+      width: 14px; height: 14px;
+      border: 2px solid var(--border);
+      border-top-color: var(--muted);
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+      display: inline-block; vertical-align: middle; margin-right: 6px;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    #loading { color: var(--muted); font-size: 14px; padding: 12px 0; display: flex; align-items: center; gap: 10px; }
+    #form-area { display: none; }
+    #error-state { display: none; color: var(--muted); font-size: 15px; padding: 20px 0; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="site-header">
+      <a href="/" class="logo-icon" title="Home">&#128276;</a>
+      <a href="/" class="logo-link">WebNotify</a>
+      <span class="header-sep">/</span>
+      <a href="/{{ .Username }}" class="profile-name">{{ .Username }}</a>
+    </header>
+
+    <div id="loading">
+      <div class="spinner"></div>
+      Loading…
+    </div>
+
+    <div id="error-state"></div>
+
+    <div id="form-area">
+      <div class="card">
+        <div class="card-title" id="form-title">Send notification</div>
+        <div id="fields"></div>
+        <button class="btn-accent" id="btn-send">Send notification</button>
+        <div class="status" id="status"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const username = '{{ .Username }}';
+    const formToken = '{{ .FormToken }}';
+
+    const fieldMeta = {
+      msg:     { label: 'Message',  tag: 'textarea' },
+      title:   { label: 'Title',    tag: 'input', type: 'text' },
+      icon:    { label: 'Icon URL', tag: 'input', type: 'text' },
+      url:     { label: 'Click URL',tag: 'input', type: 'text' },
+      tag:     { label: 'Tag',      tag: 'input', type: 'text' },
+      ttl:     { label: 'TTL (seconds)', tag: 'input', type: 'number' },
+      urgency: { label: 'Urgency',  tag: 'select', options: ['very-low', 'low', 'normal', 'high'] },
+      topic:   { label: 'Topic',    tag: 'input', type: 'text' },
+    };
+
+    async function init() {
+      try {
+        const res = await fetch(`/api/form/${username}/${formToken}`);
+        if (!res.ok) throw new Error('Form not found');
+        const data = await res.json();
+
+        document.title = `${data.name} — WebNotify`;
+        document.getElementById('form-title').textContent = data.name;
+
+        const cfg = data.config || {};
+        const fieldsEl = document.getElementById('fields');
+        const fieldOrder = ['msg', 'title', 'icon', 'url', 'tag', 'ttl', 'urgency', 'topic'];
+        let hasFields = false;
+
+        for (const key of fieldOrder) {
+          const fc = cfg[key] || {};
+          if (!fc.override) continue;
+          hasFields = true;
+
+          const meta = fieldMeta[key];
+          const group = document.createElement('div');
+          group.className = 'field-group';
+
+          const lbl = document.createElement('label');
+          lbl.className = 'field-label';
+          lbl.textContent = meta.label;
+          lbl.htmlFor = `field-${key}`;
+          group.appendChild(lbl);
+
+          let el;
+          if (meta.tag === 'textarea') {
+            el = document.createElement('textarea');
+          } else if (meta.tag === 'select') {
+            el = document.createElement('select');
+            for (const opt of meta.options) {
+              const o = document.createElement('option');
+              o.value = opt;
+              o.textContent = opt;
+              if (fc.value === opt) o.selected = true;
+              el.appendChild(o);
+            }
+          } else {
+            el = document.createElement('input');
+            el.type = meta.type;
+          }
+
+          el.id = `field-${key}`;
+          el.dataset.fieldKey = key;
+          if (meta.tag !== 'select') {
+            el.value = fc.value || '';
+          }
+          group.appendChild(el);
+          fieldsEl.appendChild(group);
+        }
+
+        if (!hasFields) {
+          // All preset — just show the send button, no inputs needed
+          fieldsEl.innerHTML = '<p style="color: var(--muted); font-size: 14px; margin-bottom: 18px;">This notification has preset content. Click send to deliver it.</p>';
+        }
+
+        document.getElementById('loading').style.display = 'none';
+        document.getElementById('form-area').style.display = 'block';
+      } catch (err) {
+        document.getElementById('loading').style.display = 'none';
+        const el = document.getElementById('error-state');
+        el.textContent = 'This form is not available.';
+        el.style.display = 'block';
+      }
+    }
+
+    document.getElementById('btn-send').addEventListener('click', async () => {
+      const btn = document.getElementById('btn-send');
+      const status = document.getElementById('status');
+      btn.disabled = true;
+      status.style.display = 'none';
+
+      const body = {};
+      document.querySelectorAll('[data-field-key]').forEach(el => {
+        const val = el.value.trim();
+        if (val) body[el.dataset.fieldKey] = val;
+      });
+
+      try {
+        const res = await fetch(`/api/form/${username}/${formToken}/send`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        if (!res.ok) throw new Error(await res.text());
+        const data = await res.json();
+        status.className = 'status success';
+        status.textContent = `Notification sent to ${data.sent} browser${data.sent !== 1 ? 's' : ''}!`;
+        status.style.display = 'block';
+      } catch (err) {
+        status.className = 'status error';
+        status.textContent = 'Failed to send: ' + err.message;
+        status.style.display = 'block';
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    init();
+  </script>
+</body>
+</html>

@@ -28,16 +28,18 @@ var (
 	vapidPriv        string
 	vapidPub         string
 	profileTmpl      *template.Template
+	formTmpl         *template.Template
 	sendNotification = webpush.SendNotification
 )
 
 var (
-	bucketHomes     = []byte("homes")
-	bucketSubs      = []byte("subs")
-	bucketEndpIdx   = []byte("endpoints_index")
-	bucketSendEndps = []byte("send_endpoints")
-	bucketPaircodes = []byte("paircodes")
-	bucketVapid     = []byte("vapid")
+	bucketHomes      = []byte("homes")
+	bucketSubs       = []byte("subs")
+	bucketEndpIdx    = []byte("endpoints_index")
+	bucketSendEndps  = []byte("send_endpoints")
+	bucketPaircodes  = []byte("paircodes")
+	bucketVapid      = []byte("vapid")
+	bucketFormTokens = []byte("form_tokens") // formToken → endpointToken
 )
 
 // --- Data types ---
@@ -97,6 +99,7 @@ type sendEndpRecord struct {
 	BrowserTokens []string       `json:"browser_tokens"`
 	CreatedAt     time.Time      `json:"created_at"`
 	Config        EndpointConfig `json:"config"`
+	FormToken     string         `json:"form_token,omitempty"` // empty = form disabled
 }
 
 type pairCodeRecord struct {
@@ -118,6 +121,7 @@ type endpointInfo struct {
 	Token         string         `json:"token"`
 	Name          string         `json:"name"`
 	URL           string         `json:"url"`
+	FormURL       string         `json:"form_url,omitempty"`
 	BrowserTokens []string       `json:"browser_tokens"`
 	CreatedAt     time.Time      `json:"created_at"`
 	Config        EndpointConfig `json:"config"`
@@ -129,6 +133,12 @@ func initTemplates() error {
 		return err
 	}
 	profileTmpl = template.Must(template.New("profile").Parse(string(tmplData)))
+
+	formData, err := staticFiles.ReadFile("static/form.html")
+	if err != nil {
+		return err
+	}
+	formTmpl = template.Must(template.New("form").Parse(string(formData)))
 	return nil
 }
 
@@ -139,7 +149,7 @@ func initDB(path string) error {
 		return err
 	}
 	return db.Update(func(tx *bolt.Tx) error {
-		for _, b := range [][]byte{bucketHomes, bucketSubs, bucketEndpIdx, bucketSendEndps, bucketPaircodes, bucketVapid} {
+		for _, b := range [][]byte{bucketHomes, bucketSubs, bucketEndpIdx, bucketSendEndps, bucketPaircodes, bucketVapid, bucketFormTokens} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 				return err
 			}
@@ -182,6 +192,10 @@ func newMux() *http.ServeMux {
 	mux.HandleFunc("POST /api/join", handleJoin)
 
 	mux.HandleFunc("GET /{username}", handleProfilePage)
+	mux.HandleFunc("GET /{username}/{formToken}", handleFormPage)
+
+	mux.HandleFunc("GET /api/form/{username}/{formToken}", handleGetFormConfig)
+	mux.HandleFunc("POST /api/form/{username}/{formToken}/send", handleFormSend)
 
 	mux.HandleFunc("POST /api/profile/{username}/subscribe", handleGuestSubscribe)
 	mux.HandleFunc("DELETE /api/profile/{username}/subscribe", handleGuestUnsubscribe)
@@ -197,6 +211,9 @@ func newMux() *http.ServeMux {
 	mux.HandleFunc("POST /api/profile/{username}/endpoints", handleCreateEndpoint)
 	mux.HandleFunc("PATCH /api/profile/{username}/endpoints/{endpointToken}", handleUpdateEndpoint)
 	mux.HandleFunc("PUT /api/profile/{username}/endpoints/{endpointToken}/config", handleUpdateEndpointConfig)
+	mux.HandleFunc("POST /api/profile/{username}/endpoints/{endpointToken}/form", handleEnableForm)
+	mux.HandleFunc("PATCH /api/profile/{username}/endpoints/{endpointToken}/form", handleUpdateFormToken)
+	mux.HandleFunc("DELETE /api/profile/{username}/endpoints/{endpointToken}/form", handleDisableForm)
 	mux.HandleFunc("DELETE /api/profile/{username}/endpoints/{endpointToken}", handleDeleteEndpoint)
 
 	mux.HandleFunc("POST /api/send/{endpointToken}", handleSend)
@@ -975,10 +992,15 @@ func handleListEndpoints(w http.ResponseWriter, r *http.Request) {
 			if browserTokens == nil {
 				browserTokens = []string{}
 			}
+			var formURL string
+			if ep.FormToken != "" {
+				formURL = fmt.Sprintf("%s://%s/%s/%s", scheme(r), r.Host, ep.Username, ep.FormToken)
+			}
 			endpoints = append(endpoints, endpointInfo{
 				Token:         token,
 				Name:          ep.Name,
 				URL:           fmt.Sprintf("%s://%s/api/send/%s", scheme(r), r.Host, token),
+				FormURL:       formURL,
 				BrowserTokens: browserTokens,
 				CreatedAt:     ep.CreatedAt,
 				Config:        ep.Config,
@@ -1051,6 +1073,7 @@ func handleCreateEndpoint(w http.ResponseWriter, r *http.Request) {
 		CreatedAt:     ep.CreatedAt,
 		Config:        ep.Config,
 	})
+
 }
 
 func handleUpdateEndpoint(w http.ResponseWriter, r *http.Request) {
@@ -1123,6 +1146,9 @@ func handleDeleteEndpoint(w http.ResponseWriter, r *http.Request) {
 		}
 		if ep.Username != username {
 			return fmt.Errorf("forbidden")
+		}
+		if ep.FormToken != "" {
+			tx.Bucket(bucketFormTokens).Delete(formBucketKey(ep.Username, ep.FormToken))
 		}
 		return tx.Bucket(bucketSendEndps).Delete([]byte(endpToken))
 	})
@@ -1228,6 +1254,381 @@ func handleUpdateEndpointConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(204)
+}
+
+// --- Web form handlers ---
+
+func handleEnableForm(w http.ResponseWriter, r *http.Request) {
+	username := r.PathValue("username")
+	if authBrowser(w, r, username) == "" {
+		return
+	}
+	endpToken := r.PathValue("endpointToken")
+
+	formToken, err := generateToken()
+	if err != nil {
+		http.Error(w, "server error", 500)
+		return
+	}
+
+	var formURL string
+	err = db.Update(func(tx *bolt.Tx) error {
+		epData := tx.Bucket(bucketSendEndps).Get([]byte(endpToken))
+		if epData == nil {
+			return fmt.Errorf("not found")
+		}
+		var ep sendEndpRecord
+		if err := json.Unmarshal(epData, &ep); err != nil {
+			return err
+		}
+		if ep.Username != username {
+			return fmt.Errorf("forbidden")
+		}
+		// Remove old form token if present
+		if ep.FormToken != "" {
+			tx.Bucket(bucketFormTokens).Delete(formBucketKey(username, ep.FormToken))
+		}
+		ep.FormToken = formToken
+		if err := tx.Bucket(bucketFormTokens).Put(formBucketKey(username, formToken), []byte(endpToken)); err != nil {
+			return err
+		}
+		updated, _ := json.Marshal(ep)
+		if err := tx.Bucket(bucketSendEndps).Put([]byte(endpToken), updated); err != nil {
+			return err
+		}
+		formURL = fmt.Sprintf("%s://%s/%s/%s", scheme(r), r.Host, username, formToken)
+		return nil
+	})
+	if err != nil {
+		switch err.Error() {
+		case "not found":
+			http.Error(w, "endpoint not found", 404)
+		case "forbidden":
+			http.Error(w, "forbidden", 403)
+		default:
+			http.Error(w, "server error", 500)
+		}
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	json.NewEncoder(w).Encode(map[string]string{"form_url": formURL})
+}
+
+func handleUpdateFormToken(w http.ResponseWriter, r *http.Request) {
+	username := r.PathValue("username")
+	if authBrowser(w, r, username) == "" {
+		return
+	}
+	endpToken := r.PathValue("endpointToken")
+
+	var req struct {
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !validFormToken(req.Token) {
+		http.Error(w, "invalid token: 1-64 characters, letters/numbers/hyphens/underscores only", 400)
+		return
+	}
+
+	var formURL string
+	err := db.Update(func(tx *bolt.Tx) error {
+		epData := tx.Bucket(bucketSendEndps).Get([]byte(endpToken))
+		if epData == nil {
+			return fmt.Errorf("not found")
+		}
+		var ep sendEndpRecord
+		if err := json.Unmarshal(epData, &ep); err != nil {
+			return err
+		}
+		if ep.Username != username {
+			return fmt.Errorf("forbidden")
+		}
+		if ep.FormToken == "" {
+			return fmt.Errorf("form not enabled")
+		}
+		// Check new token isn't already taken by another endpoint of this user
+		if req.Token != ep.FormToken {
+			if tx.Bucket(bucketFormTokens).Get(formBucketKey(username, req.Token)) != nil {
+				return fmt.Errorf("token taken")
+			}
+			tx.Bucket(bucketFormTokens).Delete(formBucketKey(username, ep.FormToken))
+			if err := tx.Bucket(bucketFormTokens).Put(formBucketKey(username, req.Token), []byte(endpToken)); err != nil {
+				return err
+			}
+			ep.FormToken = req.Token
+			updated, _ := json.Marshal(ep)
+			if err := tx.Bucket(bucketSendEndps).Put([]byte(endpToken), updated); err != nil {
+				return err
+			}
+		}
+		formURL = fmt.Sprintf("%s://%s/%s/%s", scheme(r), r.Host, username, ep.FormToken)
+		return nil
+	})
+	if err != nil {
+		switch err.Error() {
+		case "not found":
+			http.Error(w, "endpoint not found", 404)
+		case "forbidden":
+			http.Error(w, "forbidden", 403)
+		case "form not enabled":
+			http.Error(w, "form is not enabled on this endpoint", 409)
+		case "token taken":
+			http.Error(w, "that slug is already in use", 409)
+		default:
+			http.Error(w, "server error", 500)
+		}
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{"form_url": formURL})
+}
+
+func handleDisableForm(w http.ResponseWriter, r *http.Request) {
+	username := r.PathValue("username")
+	if authBrowser(w, r, username) == "" {
+		return
+	}
+	endpToken := r.PathValue("endpointToken")
+
+	err := db.Update(func(tx *bolt.Tx) error {
+		epData := tx.Bucket(bucketSendEndps).Get([]byte(endpToken))
+		if epData == nil {
+			return fmt.Errorf("not found")
+		}
+		var ep sendEndpRecord
+		if err := json.Unmarshal(epData, &ep); err != nil {
+			return err
+		}
+		if ep.Username != username {
+			return fmt.Errorf("forbidden")
+		}
+		if ep.FormToken != "" {
+			tx.Bucket(bucketFormTokens).Delete(formBucketKey(username, ep.FormToken))
+			ep.FormToken = ""
+		}
+		updated, _ := json.Marshal(ep)
+		return tx.Bucket(bucketSendEndps).Put([]byte(endpToken), updated)
+	})
+	if err != nil {
+		switch err.Error() {
+		case "not found":
+			http.Error(w, "endpoint not found", 404)
+		case "forbidden":
+			http.Error(w, "forbidden", 403)
+		default:
+			http.Error(w, "server error", 500)
+		}
+		return
+	}
+	w.WriteHeader(204)
+}
+
+func handleFormPage(w http.ResponseWriter, r *http.Request) {
+	username := r.PathValue("username")
+	formToken := r.PathValue("formToken")
+
+	var valid bool
+	db.View(func(tx *bolt.Tx) error {
+		if tx.Bucket(bucketHomes).Get([]byte(username)) == nil {
+			return nil
+		}
+		if tx.Bucket(bucketFormTokens).Get(formBucketKey(username, formToken)) != nil {
+			valid = true
+		}
+		return nil
+	})
+	if !valid {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	formTmpl.Execute(w, map[string]string{"Username": username, "FormToken": formToken})
+}
+
+func handleGetFormConfig(w http.ResponseWriter, r *http.Request) {
+	username := r.PathValue("username")
+	formToken := r.PathValue("formToken")
+
+	var result map[string]interface{}
+	db.View(func(tx *bolt.Tx) error {
+		endpToken := tx.Bucket(bucketFormTokens).Get(formBucketKey(username, formToken))
+		if endpToken == nil {
+			return nil
+		}
+		epData := tx.Bucket(bucketSendEndps).Get(endpToken)
+		if epData == nil {
+			return nil
+		}
+		var ep sendEndpRecord
+		if err := json.Unmarshal(epData, &ep); err != nil {
+			return nil
+		}
+		applyConfigDefaults(&ep.Config)
+		// Strip auth credentials from public response
+		cfg := ep.Config
+		cfg.AuthKey = ""
+		cfg.AuthValue = ""
+		result = map[string]interface{}{
+			"name":     ep.Name,
+			"username": ep.Username,
+			"config":   cfg,
+		}
+		return nil
+	})
+	if result == nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(result)
+}
+
+func handleFormSend(w http.ResponseWriter, r *http.Request) {
+	username := r.PathValue("username")
+	formToken := r.PathValue("formToken")
+
+	var ep sendEndpRecord
+	var found bool
+	db.View(func(tx *bolt.Tx) error {
+		endpToken := tx.Bucket(bucketFormTokens).Get(formBucketKey(username, formToken))
+		if endpToken == nil {
+			return nil
+		}
+		epData := tx.Bucket(bucketSendEndps).Get(endpToken)
+		if epData == nil {
+			return nil
+		}
+		if err := json.Unmarshal(epData, &ep); err != nil {
+			return nil
+		}
+		found = true
+		return nil
+	})
+	if !found {
+		http.Error(w, "form not found", 404)
+		return
+	}
+	applyConfigDefaults(&ep.Config)
+
+	// Parse body as JSON (form submissions always use JSON)
+	caller := map[string]string{}
+	var raw map[string]interface{}
+	json.NewDecoder(r.Body).Decode(&raw)
+	for _, key := range []string{"msg", "title", "ttl", "urgency", "topic", "icon", "url", "tag"} {
+		if v, ok := raw[key]; ok {
+			caller[key] = fmt.Sprintf("%v", v)
+		}
+	}
+
+	resolved := map[string]string{
+		"msg":     resolveField(caller["msg"], ep.Config.Msg),
+		"title":   resolveField(caller["title"], ep.Config.Title),
+		"ttl":     resolveField(caller["ttl"], ep.Config.TTL),
+		"urgency": resolveField(caller["urgency"], ep.Config.Urgency),
+		"topic":   resolveField(caller["topic"], ep.Config.Topic),
+		"icon":    resolveField(caller["icon"], ep.Config.Icon),
+		"url":     resolveField(caller["url"], ep.Config.URL),
+		"tag":     resolveField(caller["tag"], ep.Config.Tag),
+	}
+
+	ttl := 86400
+	if resolved["ttl"] != "" {
+		if n, err := strconv.Atoi(resolved["ttl"]); err == nil && n >= 0 {
+			ttl = n
+		}
+	}
+	urgency := webpush.UrgencyNormal
+	switch resolved["urgency"] {
+	case "very-low":
+		urgency = webpush.UrgencyVeryLow
+	case "low":
+		urgency = webpush.UrgencyLow
+	case "high":
+		urgency = webpush.UrgencyHigh
+	}
+	topic := resolved["topic"]
+	if len(topic) > 32 {
+		topic = topic[:32]
+	}
+
+	type sendResult struct {
+		token string
+		sent  bool
+		gone  bool
+	}
+	ch := make(chan sendResult, len(ep.BrowserTokens))
+
+	var wg sync.WaitGroup
+	for _, tok := range ep.BrowserTokens {
+		wg.Add(1)
+		go func(subTok string) {
+			defer wg.Done()
+			var sub subRecord
+			if err := db.View(func(tx *bolt.Tx) error {
+				data := tx.Bucket(bucketSubs).Get([]byte(subTok))
+				if data == nil {
+					return fmt.Errorf("not found")
+				}
+				return json.Unmarshal(data, &sub)
+			}); err != nil {
+				ch <- sendResult{subTok, false, false}
+				return
+			}
+			title := resolved["title"]
+			if title == "" {
+				title = sub.Label
+			}
+			payload, _ := json.Marshal(map[string]any{
+				"title": title,
+				"body":  resolved["msg"],
+				"icon":  resolved["icon"],
+				"url":   resolved["url"],
+				"tag":   resolved["tag"],
+			})
+			resp, err := sendNotification(payload, &sub.Sub, &webpush.Options{
+				VAPIDPublicKey:  vapidPub,
+				VAPIDPrivateKey: vapidPriv,
+				TTL:             ttl,
+				Urgency:         urgency,
+				Topic:           topic,
+			})
+			if err != nil {
+				ch <- sendResult{subTok, false, false}
+				return
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode == 410 || resp.StatusCode == 404 {
+				db.Update(func(tx *bolt.Tx) error {
+					subData := tx.Bucket(bucketSubs).Get([]byte(subTok))
+					if subData != nil {
+						var s subRecord
+						if json.Unmarshal(subData, &s) == nil {
+							tx.Bucket(bucketEndpIdx).Delete([]byte(s.Sub.Endpoint))
+						}
+					}
+					return tx.Bucket(bucketSubs).Delete([]byte(subTok))
+				})
+				ch <- sendResult{subTok, false, true}
+				return
+			}
+			ch <- sendResult{subTok, resp.StatusCode < 400, false}
+		}(tok)
+	}
+
+	wg.Wait()
+	close(ch)
+
+	sent, failed := 0, 0
+	for sr := range ch {
+		if sr.sent {
+			sent++
+		} else {
+			failed++
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]int{"sent": sent, "failed": failed})
 }
 
 // --- Send handler ---
@@ -1501,6 +1902,23 @@ func generateToken() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(b), nil
+}
+
+// formBucketKey namespaces form tokens per user so different profiles can use the same slug.
+func formBucketKey(username, formToken string) []byte {
+	return []byte(username + "/" + formToken)
+}
+
+func validFormToken(t string) bool {
+	if len(t) < 1 || len(t) > 64 {
+		return false
+	}
+	for _, c := range t {
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
 }
 
 func generatePairCode() (string, error) {
