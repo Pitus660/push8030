@@ -1414,6 +1414,19 @@ func handleUpdateEndpoint(w http.ResponseWriter, r *http.Request) {
 			ep.Name = *req.Name
 		}
 		if req.BrowserTokens != nil {
+			for _, bt := range req.BrowserTokens {
+				subData := tx.Bucket(bucketSubs).Get([]byte(bt))
+				if subData == nil {
+					return fmt.Errorf("invalid browser token")
+				}
+				var sub subRecord
+				if err := json.Unmarshal(subData, &sub); err != nil {
+					return fmt.Errorf("invalid browser token")
+				}
+				if sub.Username != username {
+					return fmt.Errorf("invalid browser token")
+				}
+			}
 			ep.BrowserTokens = req.BrowserTokens
 		}
 		updated, _ := json.Marshal(ep)
@@ -1426,6 +1439,8 @@ func handleUpdateEndpoint(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "endpoint not found", 404)
 		case "forbidden":
 			http.Error(w, "forbidden", 403)
+		case "invalid browser token":
+			http.Error(w, "one or more browser tokens are invalid or do not belong to this profile", 400)
 		default:
 			http.Error(w, "server error", 500)
 		}
