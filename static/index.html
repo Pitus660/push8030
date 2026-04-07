@@ -147,6 +147,28 @@
     .step-text { font-size: 14px; color: var(--muted); line-height: 1.5; }
 
     .divider { border: none; border-top: 1px solid var(--border); margin: 4px 0 20px; }
+
+    .ios-notice {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+      margin-bottom: 20px;
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.6;
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+    }
+    .ios-notice .ios-icon { font-size: 18px; flex-shrink: 0; margin-top: 1px; }
+    .ios-notice strong { color: var(--text); }
+
+    .ios-notice.ios-active {
+      background: #1c1500;
+      border-color: #7c5c00;
+      color: #d4a800;
+    }
+    .ios-notice.ios-active strong { color: #f5c800; }
   </style>
 </head>
 <body>
@@ -177,6 +199,12 @@
 
     <!-- Not registered state -->
     <div id="state-unregistered">
+      <!-- iOS home screen notice -->
+      <div class="ios-notice" id="ios-notice">
+        <span class="ios-icon">&#xf8ff;</span>
+        <div><strong>Apple devices:</strong> Push notifications require this site to be added to your Home Screen first. In Safari, tap the Share button then <em>Add to Home Screen</em>, then open the app from your Home Screen before registering.</div>
+      </div>
+
       <!-- Register card -->
       <div class="card">
         <div class="card-title">Register this browser</div>
@@ -390,6 +418,15 @@
         joinBtn.disabled = false;
       }
     });
+
+    // iOS home screen notice
+    (function() {
+      const ua = navigator.userAgent;
+      const isIOS = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      if (isIOS) {
+        document.getElementById('ios-notice').classList.add('ios-active');
+      }
+    })();
 
     init();
   </script>
