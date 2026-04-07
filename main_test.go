@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -1005,14 +1006,15 @@ func TestHandleSend_AuthQuery_Success(t *testing.T) {
 	assertStatus(t, rr, 200)
 }
 
-func TestHandleSend_GoneSubscription_CleanedUp(t *testing.T) {
+func TestHandleSend_GoneSubscription_MarkedAndSkipped(t *testing.T) {
 	defer setupTestDB(t)()
-	subToken, endpoint := fixtureRegistered(t, "alice")
+	subToken, _ := fixtureRegistered(t, "alice")
 	endpToken := fixtureEndpoint(t, "alice", subToken)
 
 	_, restore := installMockSend(t, 410)
 	defer restore()
 
+	// First send: push service returns 410 — should mark the sub as gone
 	r := postJSON(t, "/", map[string]string{"msg": "hi"})
 	withPathValue(r, "endpointToken", endpToken)
 	rr := serve(handleSend, r)
@@ -1021,27 +1023,35 @@ func TestHandleSend_GoneSubscription_CleanedUp(t *testing.T) {
 	var result map[string]int
 	decodeJSON(t, rr, &result)
 	if result["failed"] != 1 || result["sent"] != 0 {
-		t.Errorf("result = %v, want {sent:0, failed:1}", result)
+		t.Errorf("first send result = %v, want {sent:0, failed:1}", result)
 	}
 
+	// Sub should still exist in DB but LastPushStatus=410
 	db.View(func(tx *bolt.Tx) error {
-		if tx.Bucket(bucketSubs).Get([]byte(subToken)) != nil {
-			t.Error("gone sub should be deleted from subs")
+		data := tx.Bucket(bucketSubs).Get([]byte(subToken))
+		if data == nil {
+			t.Error("sub should still exist (cleanup is deferred to pruneBrowsers)")
+			return nil
 		}
-		if tx.Bucket(bucketEndpIdx).Get([]byte(endpoint)) != nil {
-			t.Error("gone sub endpoint should be deleted from index")
-		}
-		// BrowserTokens in send endpoint should be pruned
-		data := tx.Bucket(bucketSendEndps).Get([]byte(endpToken))
-		var ep sendEndpRecord
-		json.Unmarshal(data, &ep)
-		for _, bt := range ep.BrowserTokens {
-			if bt == subToken {
-				t.Error("gone sub token should be removed from endpoint BrowserTokens")
-			}
+		var sub subRecord
+		json.Unmarshal(data, &sub)
+		if sub.LastPushStatus != 410 {
+			t.Errorf("LastPushStatus = %d, want 410", sub.LastPushStatus)
 		}
 		return nil
 	})
+
+	// Second send: the 410-marked sub should be skipped (no new push call)
+	r2 := postJSON(t, "/", map[string]string{"msg": "hi again"})
+	withPathValue(r2, "endpointToken", endpToken)
+	rr2 := serve(handleSend, r2)
+	assertStatus(t, rr2, 200)
+
+	var result2 map[string]int
+	decodeJSON(t, rr2, &result2)
+	if result2["failed"] != 1 || result2["sent"] != 0 {
+		t.Errorf("second send result = %v, want {sent:0, failed:1}", result2)
+	}
 }
 
 func TestHandleSend_MultipleBrowsers(t *testing.T) {
@@ -1454,5 +1464,642 @@ func TestMuxRouting(t *testing.T) {
 	// Non-existent username returns 404 from handler
 	if s := get("/nosuchuser"); s != 404 {
 		t.Errorf("GET /nosuchuser = %d, want 404", s)
+	}
+}
+
+// ---- handleGetSettings / handleUpdateSettings ----
+
+func TestHandleSettings_GetAndUpdate(t *testing.T) {
+	defer setupTestDB(t)()
+	_, endpoint := fixtureRegistered(t, "alice")
+
+	// Default: guest signups enabled
+	r := httptest.NewRequest("GET", "/api/profile/alice/settings", nil)
+	withBrowserEndpoint(r, endpoint)
+	withPathValue(r, "username", "alice")
+	rr := serve(handleGetSettings, r)
+	assertStatus(t, rr, 200)
+
+	var settings map[string]bool
+	decodeJSON(t, rr, &settings)
+	if !settings["guestSignupsEnabled"] {
+		t.Error("expected guestSignupsEnabled=true by default")
+	}
+
+	// Disable guest signups
+	r2 := postJSON(t, "/", map[string]bool{"guestSignupsEnabled": false})
+	r2.Method = "PUT"
+	withBrowserEndpoint(r2, endpoint)
+	withPathValue(r2, "username", "alice")
+	rr2 := serve(handleUpdateSettings, r2)
+	assertStatus(t, rr2, 204)
+
+	// Verify disabled
+	r3 := httptest.NewRequest("GET", "/api/profile/alice/settings", nil)
+	withBrowserEndpoint(r3, endpoint)
+	withPathValue(r3, "username", "alice")
+	rr3 := serve(handleGetSettings, r3)
+	var settings2 map[string]bool
+	decodeJSON(t, rr3, &settings2)
+	if settings2["guestSignupsEnabled"] {
+		t.Error("expected guestSignupsEnabled=false after update")
+	}
+}
+
+func TestHandleGuestSubscribe_DisabledProfile(t *testing.T) {
+	defer setupTestDB(t)()
+	_, endpoint := fixtureRegistered(t, "alice")
+
+	// Disable guest signups
+	r := postJSON(t, "/", map[string]bool{"guestSignupsEnabled": false})
+	r.Method = "PUT"
+	withBrowserEndpoint(r, endpoint)
+	withPathValue(r, "username", "alice")
+	assertStatus(t, serve(handleUpdateSettings, r), 204)
+
+	// Guest subscribe should be blocked
+	r2 := postJSON(t, "/api/profile/alice/subscribe", map[string]interface{}{
+		"subscription": map[string]string{"endpoint": "https://push.test/guest-blocked"},
+	})
+	withPathValue(r2, "username", "alice")
+	rr := serve(handleGuestSubscribe, r2)
+	assertStatus(t, rr, 403)
+}
+
+// ---- handlePruneBrowsers ----
+
+func TestHandlePruneBrowsers(t *testing.T) {
+	defer setupTestDB(t)()
+	subToken, endpoint := fixtureRegistered(t, "alice")
+	endpToken := fixtureEndpoint(t, "alice", subToken)
+
+	// Mark the sub as gone (410)
+	db.Update(func(tx *bolt.Tx) error {
+		data := tx.Bucket(bucketSubs).Get([]byte(subToken))
+		var sub subRecord
+		json.Unmarshal(data, &sub)
+		sub.LastPushStatus = 410
+		updated, _ := json.Marshal(sub)
+		return tx.Bucket(bucketSubs).Put([]byte(subToken), updated)
+	})
+
+	// Add a second healthy browser so the profile survives
+	subToken2, endpoint2 := fixtureRegistered(t, "alice2")
+	db.Update(func(tx *bolt.Tx) error {
+		data := tx.Bucket(bucketSubs).Get([]byte(subToken2))
+		var sub subRecord
+		json.Unmarshal(data, &sub)
+		sub.Username = "alice"
+		updated, _ := json.Marshal(sub)
+		return tx.Bucket(bucketSubs).Put([]byte(subToken2), updated)
+	})
+
+	r := httptest.NewRequest("DELETE", "/api/profile/alice/browsers", nil)
+	withBrowserEndpoint(r, endpoint2)
+	withPathValue(r, "username", "alice")
+	rr := serve(handlePruneBrowsers, r)
+	assertStatus(t, rr, 200)
+
+	var result map[string]int
+	decodeJSON(t, rr, &result)
+	if result["pruned"] != 1 {
+		t.Errorf("pruned = %d, want 1", result["pruned"])
+	}
+
+	db.View(func(tx *bolt.Tx) error {
+		if tx.Bucket(bucketSubs).Get([]byte(subToken)) != nil {
+			t.Error("dead sub should be deleted after prune")
+		}
+		if tx.Bucket(bucketEndpIdx).Get([]byte(endpoint)) != nil {
+			t.Error("dead sub endpoint should be removed from index after prune")
+		}
+		data := tx.Bucket(bucketSendEndps).Get([]byte(endpToken))
+		var ep sendEndpRecord
+		json.Unmarshal(data, &ep)
+		for _, bt := range ep.BrowserTokens {
+			if bt == subToken {
+				t.Error("dead sub token should be removed from endpoint BrowserTokens after prune")
+			}
+		}
+		return nil
+	})
+}
+
+func TestHandlePruneBrowsers_NoneToRemove(t *testing.T) {
+	defer setupTestDB(t)()
+	_, endpoint := fixtureRegistered(t, "alice")
+
+	r := httptest.NewRequest("DELETE", "/api/profile/alice/browsers", nil)
+	withBrowserEndpoint(r, endpoint)
+	withPathValue(r, "username", "alice")
+	rr := serve(handlePruneBrowsers, r)
+	assertStatus(t, rr, 200)
+
+	var result map[string]int
+	decodeJSON(t, rr, &result)
+	if result["pruned"] != 0 {
+		t.Errorf("pruned = %d, want 0 when no dead browsers", result["pruned"])
+	}
+}
+
+// ---- validFormToken ----
+
+func TestValidFormToken(t *testing.T) {
+	t.Parallel()
+	valid := []string{"a", "abc", "my-hook", "my_hook", strings.Repeat("a", 64), "ABC123"}
+	for _, tok := range valid {
+		if !validFormToken(tok) {
+			t.Errorf("validFormToken(%q) = false, want true", tok)
+		}
+	}
+	invalid := []string{"", strings.Repeat("a", 65), "my hook", "my.hook", "my/hook"}
+	for _, tok := range invalid {
+		if validFormToken(tok) {
+			t.Errorf("validFormToken(%q) = true, want false", tok)
+		}
+	}
+}
+
+// ---- appendEvent / countRecentEvents ----
+
+func TestEventHelpers(t *testing.T) {
+	defer setupTestDB(t)()
+
+	token := "testtok"
+	now := time.Now()
+
+	db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bucketEndpEvents)
+		// Insert 3 events: 2 recent, 1 old
+		appendEvent(b, token, now.Add(-30*time.Minute))
+		appendEvent(b, token, now.Add(-10*time.Minute))
+		appendEvent(b, token, now.Add(-90*time.Minute)) // older than 1h
+		return nil
+	})
+
+	db.View(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bucketEndpEvents)
+		n := countRecentEvents(b, token, time.Hour)
+		if n != 2 {
+			t.Errorf("countRecentEvents(1h) = %d, want 2", n)
+		}
+		n2 := countRecentEvents(b, token, 2*time.Hour)
+		if n2 != 3 {
+			t.Errorf("countRecentEvents(2h) = %d, want 3", n2)
+		}
+		return nil
+	})
+}
+
+// ---- Web form: enable / update / disable ----
+
+func TestFormLifecycle(t *testing.T) {
+	defer setupTestDB(t)()
+	mustInitTemplates(t)
+	subToken, endpoint := fixtureRegistered(t, "alice")
+	endpToken := fixtureEndpoint(t, "alice", subToken)
+
+	// Enable form
+	r := httptest.NewRequest("POST", "/", nil)
+	withBrowserEndpoint(r, endpoint)
+	withPathValue(r, "username", "alice")
+	withPathValue(r, "endpointToken", endpToken)
+	rr := serve(handleEnableForm, r)
+	assertStatus(t, rr, 201)
+
+	var formResp map[string]string
+	decodeJSON(t, rr, &formResp)
+	formURL := formResp["form_url"]
+	if formURL == "" {
+		t.Fatal("expected form_url in response")
+	}
+
+	// The form token is the last path segment
+	parts := strings.Split(strings.TrimRight(formURL, "/"), "/")
+	formToken := parts[len(parts)-1]
+	if formToken == "" {
+		t.Fatalf("could not parse form token from %q", formURL)
+	}
+
+	// Form page should render
+	r2 := httptest.NewRequest("GET", "/alice/"+formToken, nil)
+	withPathValue(r2, "username", "alice")
+	withPathValue(r2, "formToken", formToken)
+	rr2 := serve(handleFormPage, r2)
+	assertStatus(t, rr2, 200)
+
+	// GetFormConfig should return endpoint info (no auth credentials)
+	r3 := httptest.NewRequest("GET", "/api/form/alice/"+formToken, nil)
+	withPathValue(r3, "username", "alice")
+	withPathValue(r3, "formToken", formToken)
+	rr3 := serve(handleGetFormConfig, r3)
+	assertStatus(t, rr3, 200)
+	var cfg map[string]interface{}
+	decodeJSON(t, rr3, &cfg)
+	if cfg["name"] == nil {
+		t.Error("expected name in form config")
+	}
+
+	// Update form token (custom slug)
+	r4 := postJSON(t, "/", map[string]string{"token": "my-hook"})
+	r4.Method = "PATCH"
+	withBrowserEndpoint(r4, endpoint)
+	withPathValue(r4, "username", "alice")
+	withPathValue(r4, "endpointToken", endpToken)
+	rr4 := serve(handleUpdateFormToken, r4)
+	assertStatus(t, rr4, 200)
+
+	var updateResp map[string]string
+	decodeJSON(t, rr4, &updateResp)
+	if !strings.HasSuffix(updateResp["form_url"], "/my-hook") {
+		t.Errorf("form_url = %q, expected to end with /my-hook", updateResp["form_url"])
+	}
+
+	// Old token should 404
+	r5 := httptest.NewRequest("GET", "/alice/"+formToken, nil)
+	withPathValue(r5, "username", "alice")
+	withPathValue(r5, "formToken", formToken)
+	rr5 := serve(handleFormPage, r5)
+	assertStatus(t, rr5, 404)
+
+	// Disable form
+	r6 := httptest.NewRequest("DELETE", "/", nil)
+	withBrowserEndpoint(r6, endpoint)
+	withPathValue(r6, "username", "alice")
+	withPathValue(r6, "endpointToken", endpToken)
+	rr6 := serve(handleDisableForm, r6)
+	assertStatus(t, rr6, 204)
+
+	// After disable, form page should 404
+	r7 := httptest.NewRequest("GET", "/alice/my-hook", nil)
+	withPathValue(r7, "username", "alice")
+	withPathValue(r7, "formToken", "my-hook")
+	rr7 := serve(handleFormPage, r7)
+	assertStatus(t, rr7, 404)
+}
+
+func TestHandleFormPage_NotFound(t *testing.T) {
+	defer setupTestDB(t)()
+	mustInitTemplates(t)
+	fixtureRegistered(t, "alice")
+
+	r := httptest.NewRequest("GET", "/alice/nosuchform", nil)
+	withPathValue(r, "username", "alice")
+	withPathValue(r, "formToken", "nosuchform")
+	rr := serve(handleFormPage, r)
+	assertStatus(t, rr, 404)
+}
+
+func TestHandleUpdateFormToken_InvalidSlug(t *testing.T) {
+	defer setupTestDB(t)()
+	subToken, endpoint := fixtureRegistered(t, "alice")
+	endpToken := fixtureEndpoint(t, "alice", subToken)
+
+	// Enable form first
+	re := httptest.NewRequest("POST", "/", nil)
+	withBrowserEndpoint(re, endpoint)
+	withPathValue(re, "username", "alice")
+	withPathValue(re, "endpointToken", endpToken)
+	assertStatus(t, serve(handleEnableForm, re), 201)
+
+	// Try to set an invalid slug
+	r := postJSON(t, "/", map[string]string{"token": "has spaces"})
+	r.Method = "PATCH"
+	withBrowserEndpoint(r, endpoint)
+	withPathValue(r, "username", "alice")
+	withPathValue(r, "endpointToken", endpToken)
+	rr := serve(handleUpdateFormToken, r)
+	assertStatus(t, rr, 400)
+}
+
+func TestHandleUpdateFormToken_FormNotEnabled(t *testing.T) {
+	defer setupTestDB(t)()
+	subToken, endpoint := fixtureRegistered(t, "alice")
+	endpToken := fixtureEndpoint(t, "alice", subToken)
+
+	r := postJSON(t, "/", map[string]string{"token": "my-hook"})
+	r.Method = "PATCH"
+	withBrowserEndpoint(r, endpoint)
+	withPathValue(r, "username", "alice")
+	withPathValue(r, "endpointToken", endpToken)
+	rr := serve(handleUpdateFormToken, r)
+	assertStatus(t, rr, 409)
+}
+
+// ---- handleFormSend ----
+
+func TestHandleFormSend_Success(t *testing.T) {
+	defer setupTestDB(t)()
+	subToken, endpoint := fixtureRegistered(t, "alice")
+	endpToken := fixtureEndpoint(t, "alice", subToken)
+
+	// Enable form
+	re := httptest.NewRequest("POST", "/", nil)
+	withBrowserEndpoint(re, endpoint)
+	withPathValue(re, "username", "alice")
+	withPathValue(re, "endpointToken", endpToken)
+	rr := serve(handleEnableForm, re)
+	assertStatus(t, rr, 201)
+	var formResp map[string]string
+	decodeJSON(t, rr, &formResp)
+	parts := strings.Split(strings.TrimRight(formResp["form_url"], "/"), "/")
+	formToken := parts[len(parts)-1]
+
+	mock, restore := installMockSend(t, 201)
+	defer restore()
+
+	r := postJSON(t, "/api/form/alice/"+formToken+"/send", map[string]string{"msg": "form-hello"})
+	withPathValue(r, "username", "alice")
+	withPathValue(r, "formToken", formToken)
+	rr2 := serve(handleFormSend, r)
+	assertStatus(t, rr2, 200)
+
+	var result map[string]int
+	decodeJSON(t, rr2, &result)
+	if result["sent"] != 1 {
+		t.Errorf("sent = %d, want 1", result["sent"])
+	}
+
+	mock.mu.Lock()
+	calls := mock.calls
+	mock.mu.Unlock()
+	if len(calls) != 1 {
+		t.Fatalf("expected 1 send call, got %d", len(calls))
+	}
+
+	// Verify FormCount incremented
+	db.View(func(tx *bolt.Tx) error {
+		data := tx.Bucket(bucketSendEndps).Get([]byte(endpToken))
+		var ep sendEndpRecord
+		json.Unmarshal(data, &ep)
+		if ep.FormCount != 1 {
+			t.Errorf("FormCount = %d, want 1", ep.FormCount)
+		}
+		return nil
+	})
+}
+
+func TestHandleFormSend_NotFound(t *testing.T) {
+	defer setupTestDB(t)()
+	fixtureRegistered(t, "alice")
+
+	r := postJSON(t, "/", map[string]string{"msg": "hi"})
+	withPathValue(r, "username", "alice")
+	withPathValue(r, "formToken", "nonexistent")
+	rr := serve(handleFormSend, r)
+	assertStatus(t, rr, 404)
+}
+
+// ---- Counter increments ----
+
+func TestHandleSend_IncrementsCounters(t *testing.T) {
+	defer setupTestDB(t)()
+	subToken, _ := fixtureRegistered(t, "alice")
+	endpToken := fixtureEndpoint(t, "alice", subToken)
+
+	_, restore := installMockSend(t, 201)
+	defer restore()
+
+	// Send twice
+	for i := 0; i < 2; i++ {
+		r := postJSON(t, "/", map[string]string{"msg": "hi"})
+		withPathValue(r, "endpointToken", endpToken)
+		assertStatus(t, serve(handleSend, r), 200)
+	}
+
+	db.View(func(tx *bolt.Tx) error {
+		// Endpoint send count
+		data := tx.Bucket(bucketSendEndps).Get([]byte(endpToken))
+		var ep sendEndpRecord
+		json.Unmarshal(data, &ep)
+		if ep.SendCount != 2 {
+			t.Errorf("SendCount = %d, want 2", ep.SendCount)
+		}
+
+		// Browser push count
+		subData := tx.Bucket(bucketSubs).Get([]byte(subToken))
+		var sub subRecord
+		json.Unmarshal(subData, &sub)
+		if sub.PushCount != 2 {
+			t.Errorf("PushCount = %d, want 2", sub.PushCount)
+		}
+		if sub.LastPushAt == nil {
+			t.Error("LastPushAt should be set after successful push")
+		}
+		if sub.LastPushStatus != 201 {
+			t.Errorf("LastPushStatus = %d, want 201", sub.LastPushStatus)
+		}
+		return nil
+	})
+
+	// ListBrowsers should report PushCountHour >= 2
+	_, endpoint := fixtureRegistered(t, "alice2")
+	// Re-use alice's fixture to check hour count via list — but we need alice's endpoint
+	// Instead check directly via countRecentEvents
+	db.View(func(tx *bolt.Tx) error {
+		n := countRecentEvents(tx.Bucket(bucketBrowserEvents), subToken, time.Hour)
+		if n != 2 {
+			t.Errorf("browser event count (1h) = %d, want 2", n)
+		}
+		n2 := countRecentEvents(tx.Bucket(bucketEndpEvents), endpToken, time.Hour)
+		if n2 != 2 {
+			t.Errorf("endpoint event count (1h) = %d, want 2", n2)
+		}
+		return nil
+	})
+	_ = endpoint
+}
+
+// ===== Rate limiting =====
+
+// testRemoteIP is the default remote address set by httptest.NewRequest.
+const testRemoteIP = "192.0.2.1"
+
+// exhaustRL pre-fills the rate limiter so the next request from testRemoteIP is blocked.
+func exhaustRL(key string, limits []rateLimit) {
+	for _, l := range limits {
+		// Fill whichever sub-limit has the smallest count first.
+		_ = l
+	}
+	// Drive allow() until it starts returning false to find the binding limit,
+	// then top it up. Simpler: just call allow() max-count times for the
+	// tightest limit; that blocks all windows simultaneously.
+	min := limits[0].count
+	for _, l := range limits[1:] {
+		if l.count < min {
+			min = l.count
+		}
+	}
+	for i := 0; i < min; i++ {
+		globalRL.allow(key, limits)
+	}
+}
+
+func TestRateLimit_Register(t *testing.T) {
+	defer setupTestDB(t)()
+	exhaustRL("register:"+testRemoteIP, limitsRegistration)
+
+	r := postJSON(t, "/api/register", map[string]interface{}{
+		"username":     "alice",
+		"subscription": map[string]string{"endpoint": "https://push.test/ep1"},
+	})
+	assertStatus(t, serve(handleRegister, r), 429)
+}
+
+func TestRateLimit_Join(t *testing.T) {
+	defer setupTestDB(t)()
+	_, ownerEndpoint := fixtureRegistered(t, "alice")
+
+	// Generate a link code before exhausting the rate limit
+	codeR := postJSON(t, "/api/profile/alice/link-code", nil)
+	withBrowserEndpoint(codeR, ownerEndpoint)
+	withPathValue(codeR, "username", "alice")
+	codeRR := serve(handleLinkCode, codeR)
+	assertStatus(t, codeRR, 200)
+	var codeResp map[string]interface{}
+	decodeJSON(t, codeRR, &codeResp)
+	code := codeResp["code"].(string)
+
+	exhaustRL("register:"+testRemoteIP, limitsRegistration)
+
+	r := postJSON(t, "/api/join", map[string]interface{}{
+		"code":         code,
+		"subscription": map[string]string{"endpoint": "https://push.test/new"},
+	})
+	assertStatus(t, serve(handleJoin, r), 429)
+}
+
+func TestRateLimit_GuestSubscribe(t *testing.T) {
+	defer setupTestDB(t)()
+	fixtureRegistered(t, "alice")
+	exhaustRL("register:"+testRemoteIP, limitsRegistration)
+
+	r := postJSON(t, "/api/profile/alice/subscribe", map[string]interface{}{
+		"subscription": map[string]string{"endpoint": "https://push.test/guest"},
+	})
+	withPathValue(r, "username", "alice")
+	assertStatus(t, serve(handleGuestSubscribe, r), 429)
+}
+
+func TestRateLimit_Send(t *testing.T) {
+	defer setupTestDB(t)()
+	subToken, _ := fixtureRegistered(t, "alice")
+	endpToken := fixtureEndpoint(t, "alice", subToken)
+	exhaustRL("send:"+endpToken, limitsSend)
+
+	r := postJSON(t, "/api/send/"+endpToken, map[string]string{"msg": "hi"})
+	withPathValue(r, "endpointToken", endpToken)
+	assertStatus(t, serve(handleSend, r), 429)
+}
+
+func TestRateLimit_FormSend(t *testing.T) {
+	defer setupTestDB(t)()
+	subToken, endpoint := fixtureRegistered(t, "alice")
+	endpToken := fixtureEndpoint(t, "alice", subToken)
+
+	re := httptest.NewRequest("POST", "/", nil)
+	withBrowserEndpoint(re, endpoint)
+	withPathValue(re, "username", "alice")
+	withPathValue(re, "endpointToken", endpToken)
+	rr := serve(handleEnableForm, re)
+	assertStatus(t, rr, 201)
+	var formResp map[string]string
+	decodeJSON(t, rr, &formResp)
+	parts := strings.Split(strings.TrimRight(formResp["form_url"], "/"), "/")
+	formToken := parts[len(parts)-1]
+
+	exhaustRL("form:"+testRemoteIP, limitsFormSend)
+
+	r := postJSON(t, "/api/form/alice/"+formToken+"/send", map[string]string{"msg": "hi"})
+	withPathValue(r, "username", "alice")
+	withPathValue(r, "formToken", formToken)
+	assertStatus(t, serve(handleFormSend, r), 429)
+}
+
+// ===== Resource caps =====
+
+// addBrowsersToProfile inserts n browsers directly into the DB for the given username.
+func addBrowsersToProfile(t *testing.T, username string, n int) {
+	t.Helper()
+	for i := 0; i < n; i++ {
+		tok, err := generateToken()
+		if err != nil {
+			t.Fatalf("generateToken: %v", err)
+		}
+		ep := fmt.Sprintf("https://push.test/cap-%s-%d", username, i)
+		if err := db.Update(func(tx *bolt.Tx) error {
+			subData, _ := json.Marshal(subRecord{
+				Sub:       webpush.Subscription{Endpoint: ep},
+				Username:  username,
+				Label:     "Cap Test Browser",
+				CreatedAt: time.Now(),
+			})
+			if err := tx.Bucket(bucketSubs).Put([]byte(tok), subData); err != nil {
+				return err
+			}
+			return tx.Bucket(bucketEndpIdx).Put([]byte(ep), []byte(tok))
+		}); err != nil {
+			t.Fatalf("addBrowsersToProfile: %v", err)
+		}
+	}
+}
+
+func TestBrowserCap_GuestSubscribe(t *testing.T) {
+	defer setupTestDB(t)()
+	fixtureRegistered(t, "alice") // 1 browser
+	addBrowsersToProfile(t, "alice", maxBrowsersPerProfile-1) // fill to cap
+
+	r := postJSON(t, "/api/profile/alice/subscribe", map[string]interface{}{
+		"subscription": map[string]string{"endpoint": "https://push.test/cap-over-limit"},
+	})
+	withPathValue(r, "username", "alice")
+	rr := serve(handleGuestSubscribe, r)
+	assertStatus(t, rr, 409)
+	if !strings.Contains(rr.Body.String(), "browser limit") {
+		t.Errorf("expected 'browser limit' in body, got: %s", rr.Body.String())
+	}
+}
+
+func TestBrowserCap_Join(t *testing.T) {
+	defer setupTestDB(t)()
+	_, ownerEndpoint := fixtureRegistered(t, "alice") // 1 browser
+	addBrowsersToProfile(t, "alice", maxBrowsersPerProfile-1) // fill to cap
+
+	// Generate link code
+	codeR := postJSON(t, "/api/profile/alice/link-code", nil)
+	withBrowserEndpoint(codeR, ownerEndpoint)
+	withPathValue(codeR, "username", "alice")
+	codeRR := serve(handleLinkCode, codeR)
+	assertStatus(t, codeRR, 200)
+	var codeResp map[string]interface{}
+	decodeJSON(t, codeRR, &codeResp)
+	code := codeResp["code"].(string)
+
+	r := postJSON(t, "/api/join", map[string]interface{}{
+		"code":         code,
+		"subscription": map[string]string{"endpoint": "https://push.test/cap-join-over"},
+	})
+	rr := serve(handleJoin, r)
+	assertStatus(t, rr, 409)
+	if !strings.Contains(rr.Body.String(), "browser limit") {
+		t.Errorf("expected 'browser limit' in body, got: %s", rr.Body.String())
+	}
+}
+
+func TestEndpointCap(t *testing.T) {
+	defer setupTestDB(t)()
+	subToken, ownerEndpoint := fixtureRegistered(t, "alice")
+
+	for i := 0; i < maxEndpointsPerProfile; i++ {
+		fixtureEndpoint(t, "alice", subToken)
+	}
+
+	r := httptest.NewRequest("POST", "/api/profile/alice/endpoints", nil)
+	withBrowserEndpoint(r, ownerEndpoint)
+	withPathValue(r, "username", "alice")
+	rr := serve(handleCreateEndpoint, r)
+	assertStatus(t, rr, 409)
+	if !strings.Contains(rr.Body.String(), "endpoint limit") {
+		t.Errorf("expected 'endpoint limit' in body, got: %s", rr.Body.String())
 	}
 }

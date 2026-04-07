@@ -287,13 +287,14 @@
     .config-saved-msg { font-size: 12px; color: var(--success); display: none; }
   </style>
 </head>
-<body data-username="{{ .Username }}">
+<body data-username="{{ .Username }}" data-guest-signups-enabled="{{ .GuestSignupsEnabled }}">
   <div class="container">
     <header class="site-header">
-      <a href="/" class="logo-icon" title="Home">&#128276;</a>
       <a href="/" class="logo-link">WebNotify</a>
       <span class="header-sep">/</span>
       <span class="profile-name">{{ .Username }}</span>
+      <div style="flex:1"></div>
+      <a href="/docs" style="font-size:13px;color:var(--muted);text-decoration:none;" onmouseover="this.style.color='var(--accent)'" onmouseout="this.style.color='var(--muted)'">Docs</a>
     </header>
 
     <div id="loading-state">
@@ -374,6 +375,7 @@
 
   <script>
     const username = document.body.dataset.username;
+    const guestSignupsEnabled = document.body.dataset.guestSignupsEnabled === 'true';
     let myEndpoint = null;
     let allBrowsers = [];
     let linkCodeTimer = null;
@@ -461,7 +463,15 @@
     function showSubscribeView() {
       document.getElementById('loading-state').style.display = 'none';
       document.getElementById('subscribe-view').style.display = 'block';
-      document.getElementById('btn-subscribe').addEventListener('click', guestSubscribe);
+      if (guestSignupsEnabled) {
+        document.getElementById('btn-subscribe').addEventListener('click', guestSubscribe);
+      } else {
+        document.getElementById('btn-subscribe').disabled = true;
+        const note = document.createElement('p');
+        note.style.cssText = 'color: var(--muted); font-size: 13px; margin-top: 8px;';
+        note.textContent = 'Guest signups are currently disabled for this profile.';
+        document.getElementById('btn-subscribe').insertAdjacentElement('afterend', note);
+      }
     }
 
     function showGuestView() {

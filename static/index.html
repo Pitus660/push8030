@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>WebNotify</title>
+  <title>push8030</title>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -151,11 +151,12 @@
 </head>
 <body>
   <div class="container">
-    <div class="logo">
-      <div class="logo-icon">&#128276;</div>
-      <h1>WebNotify</h1>
+    <div class="logo" style="justify-content:space-between;width:100%">
+      <h1>push8030</h1>
+      <a href="/docs" style="font-size:13px;color:var(--muted);text-decoration:none;align-self:center;" onmouseover="this.style.color='var(--accent)'" onmouseout="this.style.color='var(--muted)'">Docs</a>
     </div>
-    <p class="tagline">Send push notifications to your browsers via a personal API endpoint.</p>
+    <p class="tagline">RFC 8030 is a great standard but mostly used for re-engagement spam. This makes it easy to use for anyone</p>
+    <p style="font-size:14px;color:var(--muted);margin-bottom:28px;line-height:1.6;">Register one or more browsers, create a send endpoint, then POST to it from any script or webhook, or share a web form URL for humans to use. Notifications arrive even when the page is closed.</p>
 
     <!-- Checking state -->
     <div id="state-loading">

@@ -11,6 +11,7 @@ import (
 	"html/template"
 	"log"
 	"math/big"
+	"net"
 	"net/http"
 	"os"
 	"strconv"
@@ -46,6 +47,115 @@ var (
 	bucketBrowserEvents = []byte("browser_events") // browser push timestamps
 	bucketFormEvents    = []byte("form_events")    // web form submission timestamps
 )
+
+// --- Resource caps ---
+
+const (
+	maxBrowsersPerProfile = 30
+	maxEndpointsPerProfile = 5
+)
+
+// --- Rate limiting ---
+
+type rateLimit struct {
+	count  int
+	window time.Duration
+}
+
+type rateLimiter struct {
+	mu      sync.Mutex
+	windows map[string][]time.Time
+}
+
+var globalRL = &rateLimiter{windows: make(map[string][]time.Time)}
+
+// allow returns true if the request should be permitted under all given limits,
+// recording the current timestamp if so.
+func (rl *rateLimiter) allow(key string, limits []rateLimit) bool {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	now := time.Now()
+	times := rl.windows[key]
+
+	maxWindow := time.Duration(0)
+	for _, l := range limits {
+		if l.window > maxWindow {
+			maxWindow = l.window
+		}
+	}
+	cutoff := now.Add(-maxWindow)
+	start := 0
+	for start < len(times) && times[start].Before(cutoff) {
+		start++
+	}
+	times = times[start:]
+
+	for _, l := range limits {
+		wCutoff := now.Add(-l.window)
+		count := 0
+		for _, t := range times {
+			if !t.Before(wCutoff) {
+				count++
+			}
+		}
+		if count >= l.count {
+			rl.windows[key] = times
+			return false
+		}
+	}
+	rl.windows[key] = append(times, now)
+	return true
+}
+
+// cleanup removes stale keys to prevent unbounded memory growth.
+func (rl *rateLimiter) cleanup() {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	cutoff := time.Now().Add(-25 * time.Hour)
+	for k, times := range rl.windows {
+		if len(times) == 0 || times[len(times)-1].Before(cutoff) {
+			delete(rl.windows, k)
+		}
+	}
+}
+
+var (
+	// Registration, join, and guest subscribe: keyed by client IP.
+	limitsRegistration = []rateLimit{
+		{3, time.Minute},
+		{20, time.Hour},
+		{50, 24 * time.Hour},
+	}
+	// Send endpoint invocations: keyed by endpoint token.
+	limitsSend = []rateLimit{
+		{10, time.Second},
+		{100, time.Minute},
+		{500, time.Hour},
+		{2000, 24 * time.Hour},
+	}
+	// Web form submissions: keyed by client IP.
+	limitsFormSend = []rateLimit{
+		{3, time.Second},
+		{20, time.Minute},
+		{100, time.Hour},
+		{500, 24 * time.Hour},
+	}
+)
+
+// clientIP returns the originating IP for a request, respecting X-Forwarded-For.
+func clientIP(r *http.Request) string {
+	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+		if idx := strings.Index(xff, ","); idx >= 0 {
+			return strings.TrimSpace(xff[:idx])
+		}
+		return strings.TrimSpace(xff)
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
 
 // --- Data types ---
 
@@ -168,6 +278,7 @@ func initTemplates() error {
 }
 
 func initDB(path string) error {
+	globalRL = &rateLimiter{windows: make(map[string][]time.Time)}
 	var err error
 	db, err = bolt.Open(path, 0600, nil)
 	if err != nil {
@@ -208,6 +319,7 @@ func newMux() *http.ServeMux {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /{$}", handleIndex)
+	mux.HandleFunc("GET /docs", handleDocs)
 	mux.HandleFunc("GET /sw.js", handleSW)
 	mux.HandleFunc("GET /api/vapid-public-key", handleVapidKey)
 
@@ -265,6 +377,12 @@ func main() {
 	}
 	defer db.Close()
 
+	go func() {
+		for range time.Tick(time.Hour) {
+			globalRL.cleanup()
+		}
+	}()
+
 	log.Printf("Listening on :%s", port)
 	log.Fatal(http.ListenAndServe(":"+port, newMux()))
 }
@@ -273,6 +391,16 @@ func main() {
 
 func handleIndex(w http.ResponseWriter, r *http.Request) {
 	data, err := staticFiles.ReadFile("static/index.html")
+	if err != nil {
+		http.Error(w, "not found", 404)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Write(data)
+}
+
+func handleDocs(w http.ResponseWriter, r *http.Request) {
+	data, err := staticFiles.ReadFile("static/docs.html")
 	if err != nil {
 		http.Error(w, "not found", 404)
 		return
@@ -300,8 +428,14 @@ func handleVapidKey(w http.ResponseWriter, r *http.Request) {
 func handleProfilePage(w http.ResponseWriter, r *http.Request) {
 	username := r.PathValue("username")
 	var exists bool
+	var rec homeRecord
 	db.View(func(tx *bolt.Tx) error {
-		exists = tx.Bucket(bucketHomes).Get([]byte(username)) != nil
+		data := tx.Bucket(bucketHomes).Get([]byte(username))
+		if data == nil {
+			return nil
+		}
+		exists = true
+		json.Unmarshal(data, &rec)
 		return nil
 	})
 	if !exists {
@@ -309,7 +443,10 @@ func handleProfilePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	profileTmpl.Execute(w, map[string]string{"Username": username})
+	profileTmpl.Execute(w, map[string]any{
+		"Username":           username,
+		"GuestSignupsEnabled": !rec.GuestSignupsDisabled,
+	})
 }
 
 // --- Browser registration ---
@@ -352,6 +489,10 @@ func handleCheckBrowser(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleRegister(w http.ResponseWriter, r *http.Request) {
+	if !globalRL.allow("register:"+clientIP(r), limitsRegistration) {
+		http.Error(w, "too many requests", 429)
+		return
+	}
 	var req struct {
 		Subscription webpush.Subscription `json:"subscription"`
 		Username     string               `json:"username"`
@@ -365,7 +506,7 @@ func handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !validUsername(req.Username) {
-		http.Error(w, "invalid username: 2-32 chars, letters/numbers/hyphens/underscores only", 400)
+		http.Error(w, "invalid username: 2-32 chars, letters/numbers/hyphens/underscores only, and must not be a reserved name", 400)
 		return
 	}
 
@@ -458,6 +599,10 @@ func handleRecover(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleJoin(w http.ResponseWriter, r *http.Request) {
+	if !globalRL.allow("register:"+clientIP(r), limitsRegistration) {
+		http.Error(w, "too many requests", 429)
+		return
+	}
 	var req struct {
 		Subscription webpush.Subscription `json:"subscription"`
 		Code         string               `json:"code"`
@@ -500,6 +645,18 @@ func handleJoin(w http.ResponseWriter, r *http.Request) {
 			return fmt.Errorf("browser already registered")
 		}
 
+		browserCount := 0
+		tx.Bucket(bucketSubs).ForEach(func(_, v []byte) error { //nolint:errcheck
+			var s subRecord
+			if json.Unmarshal(v, &s) == nil && s.Username == username {
+				browserCount++
+			}
+			return nil
+		})
+		if browserCount >= maxBrowsersPerProfile {
+			return fmt.Errorf("browser limit reached")
+		}
+
 		subData, _ := json.Marshal(subRecord{
 			Sub:       req.Subscription,
 			Username:  username,
@@ -523,6 +680,8 @@ func handleJoin(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Code has expired", 400)
 		case "browser already registered":
 			http.Error(w, "This browser is already registered", 409)
+		case "browser limit reached":
+			http.Error(w, fmt.Sprintf("browser limit reached: maximum %d browsers per profile", maxBrowsersPerProfile), 409)
 		default:
 			log.Printf("join error: %v", err)
 			http.Error(w, "server error", 500)
@@ -878,6 +1037,10 @@ func handlePruneBrowsers(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleGuestSubscribe(w http.ResponseWriter, r *http.Request) {
+	if !globalRL.allow("register:"+clientIP(r), limitsRegistration) {
+		http.Error(w, "too many requests", 429)
+		return
+	}
 	username := r.PathValue("username")
 
 	var req struct {
@@ -927,6 +1090,17 @@ func handleGuestSubscribe(w http.ResponseWriter, r *http.Request) {
 		if tx.Bucket(bucketEndpIdx).Get([]byte(req.Subscription.Endpoint)) != nil {
 			return fmt.Errorf("already registered")
 		}
+		browserCount := 0
+		tx.Bucket(bucketSubs).ForEach(func(_, v []byte) error { //nolint:errcheck
+			var s subRecord
+			if json.Unmarshal(v, &s) == nil && s.Username == username {
+				browserCount++
+			}
+			return nil
+		})
+		if browserCount >= maxBrowsersPerProfile {
+			return fmt.Errorf("browser limit reached")
+		}
 		subData, _ := json.Marshal(subRecord{
 			Sub:       req.Subscription,
 			Username:  username,
@@ -941,12 +1115,15 @@ func handleGuestSubscribe(w http.ResponseWriter, r *http.Request) {
 	})
 
 	if err != nil {
-		if err.Error() == "already registered" {
+		switch err.Error() {
+		case "already registered":
 			http.Error(w, "this browser is already subscribed to a profile", 409)
-			return
+		case "browser limit reached":
+			http.Error(w, fmt.Sprintf("browser limit reached: maximum %d browsers per profile", maxBrowsersPerProfile), 409)
+		default:
+			log.Printf("guest subscribe error: %v", err)
+			http.Error(w, "server error", 500)
 		}
-		log.Printf("guest subscribe error: %v", err)
-		http.Error(w, "server error", 500)
 		return
 	}
 
@@ -1170,9 +1347,25 @@ func handleCreateEndpoint(w http.ResponseWriter, r *http.Request) {
 	epData, _ := json.Marshal(ep)
 
 	if err := db.Update(func(tx *bolt.Tx) error {
+		count := 0
+		tx.Bucket(bucketSendEndps).ForEach(func(_, v []byte) error { //nolint:errcheck
+			var ep sendEndpRecord
+			if json.Unmarshal(v, &ep) == nil && ep.Username == username {
+				count++
+			}
+			return nil
+		})
+		if count >= maxEndpointsPerProfile {
+			return fmt.Errorf("endpoint limit reached")
+		}
 		return tx.Bucket(bucketSendEndps).Put([]byte(endpToken), epData)
 	}); err != nil {
-		http.Error(w, "server error", 500)
+		switch err.Error() {
+		case "endpoint limit reached":
+			http.Error(w, fmt.Sprintf("endpoint limit reached: maximum %d endpoints per profile", maxEndpointsPerProfile), 409)
+		default:
+			http.Error(w, "server error", 500)
+		}
 		return
 	}
 
@@ -1622,6 +1815,10 @@ func updateSubStatus(subTok string, statusCode int, successful bool) {
 }
 
 func handleFormSend(w http.ResponseWriter, r *http.Request) {
+	if !globalRL.allow("form:"+clientIP(r), limitsFormSend) {
+		http.Error(w, "too many requests", 429)
+		return
+	}
 	username := r.PathValue("username")
 	formToken := r.PathValue("formToken")
 
@@ -1903,6 +2100,11 @@ func applyConfigDefaults(cfg *EndpointConfig) {
 func handleSend(w http.ResponseWriter, r *http.Request) {
 	endpToken := r.PathValue("endpointToken")
 
+	if !globalRL.allow("send:"+endpToken, limitsSend) {
+		http.Error(w, "too many requests", 429)
+		return
+	}
+
 	var ep sendEndpRecord
 	err := db.View(func(tx *bolt.Tx) error {
 		data := tx.Bucket(bucketSendEndps).Get([]byte(endpToken))
@@ -2107,6 +2309,35 @@ func generatePairCode() (string, error) {
 	return fmt.Sprintf("%06d", n.Int64()), nil
 }
 
+// reservedUsernames blocks names that conflict with top-level routes or are
+// administratively sensitive. Comparison is case-insensitive.
+var reservedUsernames = map[string]struct{}{
+	// top-level routes
+	"api":  {},
+	"docs": {},
+	"sw":   {},
+	// administrative / privileged names
+	"admin":       {},
+	"administrator": {},
+	"root":        {},
+	"superuser":   {},
+	"support":     {},
+	"help":        {},
+	"system":      {},
+	"moderator":   {},
+	"mod":         {},
+	"staff":       {},
+	"official":    {},
+	"security":    {},
+	"webmaster":   {},
+	"postmaster":  {},
+	"hostmaster":  {},
+	"info":        {},
+	"contact":     {},
+	"noreply":     {},
+	"no-reply":    {},
+}
+
 func validUsername(u string) bool {
 	if len(u) < 2 || len(u) > 32 {
 		return false
@@ -2115,6 +2346,10 @@ func validUsername(u string) bool {
 		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
 			return false
 		}
+	}
+	lower := strings.ToLower(u)
+	if _, blocked := reservedUsernames[lower]; blocked {
+		return false
 	}
 	return true
 }

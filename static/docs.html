@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Docs — push8030</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #0f1117;
+      --surface: #1a1d27;
+      --border: #2e3147;
+      --text: #e8eaf0;
+      --muted: #7c8099;
+      --accent: #6c63ff;
+      --accent-hover: #7b74ff;
+      --success: #22c55e;
+      --error: #ef4444;
+      --code-bg: #0d0f18;
+      --radius: 10px;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+      min-height: 100vh;
+      padding: 40px 16px 80px;
+      line-height: 1.65;
+    }
+
+    .container { width: 100%; max-width: 860px; margin: 0 auto; }
+
+    /* Header */
+    .site-header {
+      display: flex; align-items: center; gap: 10px;
+      margin-bottom: 48px;
+    }
+    .logo-link { font-size: 16px; font-weight: 700; color: var(--text); text-decoration: none; }
+    .logo-link:hover { color: var(--accent); }
+    .header-sep { color: var(--border); margin: 0 4px; }
+    .header-current { font-size: 16px; font-weight: 600; color: var(--muted); }
+
+    /* Page title */
+    .page-title { font-size: 28px; font-weight: 800; margin-bottom: 6px; letter-spacing: -0.4px; }
+    .page-subtitle { color: var(--muted); font-size: 15px; margin-bottom: 48px; }
+
+    /* Sections */
+    .section { margin-bottom: 44px; }
+
+    h2 {
+      font-size: 18px; font-weight: 700;
+      margin-bottom: 16px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+      color: var(--text);
+    }
+
+    h3 { font-size: 15px; font-weight: 700; margin: 20px 0 8px; color: var(--text); }
+
+    p { font-size: 15px; color: var(--muted); margin-bottom: 12px; }
+    p:last-child { margin-bottom: 0; }
+
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    /* Notice / callout */
+    .notice {
+      background: #1a1a0f;
+      border: 1px solid #3a3a1a;
+      border-radius: var(--radius);
+      padding: 16px 20px;
+      margin-bottom: 20px;
+      font-size: 14px;
+      color: #c8b87c;
+    }
+    .notice strong { color: #e8d890; }
+    .notice a { color: #e8c84a; }
+
+    /* FAQ */
+    .faq-item { margin-bottom: 24px; }
+    .faq-q {
+      font-size: 15px; font-weight: 700;
+      color: var(--text); margin-bottom: 6px;
+    }
+    .faq-a { font-size: 15px; color: var(--muted); }
+
+    /* Steps */
+    .steps { display: flex; flex-direction: column; gap: 14px; }
+    .step { display: flex; gap: 14px; align-items: flex-start; }
+    .step-num {
+      width: 24px; height: 24px; min-width: 24px;
+      border-radius: 50%; background: var(--accent);
+      color: #fff; font-size: 12px; font-weight: 700;
+      display: flex; align-items: center; justify-content: center;
+      margin-top: 1px;
+    }
+    .step-body { font-size: 15px; color: var(--muted); }
+    .step-body strong { color: var(--text); }
+
+    /* Code */
+    pre {
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px 18px;
+      font-size: 13px;
+      overflow-x: auto;
+      margin: 14px 0;
+      color: #b0c4de;
+    }
+    code {
+      font-family: 'Fira Mono', 'Cascadia Code', 'Consolas', monospace;
+      font-size: 13px;
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 1px 6px;
+      color: #b0c4de;
+    }
+    pre code { background: none; border: none; padding: 0; }
+
+    /* Table */
+    table { width: 100%; border-collapse: collapse; font-size: 14px; margin: 12px 0; }
+    th {
+      text-align: left; color: var(--muted); font-weight: 600;
+      font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em;
+      padding: 8px 12px 8px 0; border-bottom: 1px solid var(--border);
+    }
+    td {
+      padding: 10px 12px 10px 0; border-bottom: 1px solid var(--border);
+      color: var(--muted); vertical-align: top;
+    }
+    td:first-child { color: var(--text); font-weight: 500; white-space: nowrap; padding-right: 24px; }
+
+    /* Contact */
+    .contact-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      text-align: center;
+    }
+    .contact-box p { margin-bottom: 10px; }
+    .contact-box a { font-size: 15px; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="container">
+
+    <header class="site-header">
+      <a href="/" class="logo-link">push8030</a>
+      <span class="header-sep">/</span>
+      <span class="header-current">Docs</span>
+    </header>
+
+    <h1 class="page-title">Documentation</h1>
+    <p class="page-subtitle">How push8030 works, what it can do, and everything you should know before using it.</p>
+
+    <div class="notice">
+      <strong>Heads up:</strong> This is a personal project running on a single server, offered as-is for casual use.
+      Please do not rely on it for anything critical. Uptime, delivery, and data retention are not guaranteed.
+      See the <a href="#status">service status</a> section below for details.
+    </div>
+
+    <!-- WHAT IT IS -->
+    <div class="section" id="overview">
+      <h2>What is push8030?</h2>
+      <p>
+        push8030 is a web push notification gateway built on
+        <a href="https://datatracker.ietf.org/doc/html/rfc8030" target="_blank" rel="noopener">RFC 8030</a>,
+        the same open standard browsers use for push notifications, repurposed for personal automation.
+      </p>
+      <p>
+        You register one or more browsers, create a send endpoint, then POST to that endpoint URL from any
+        script, webhook, cron job, or monitoring tool. Registered browsers receive the notification even when
+        the page is closed. No app, no email, no third-party relay service.
+      </p>
+    </div>
+
+    <!-- GETTING STARTED -->
+    <div class="section" id="getting-started">
+      <h2>Getting started</h2>
+      <div class="steps">
+        <div class="step">
+          <div class="step-num">1</div>
+          <div class="step-body">
+            <strong>Register this browser.</strong>
+            Visit the home page, pick a username, and allow notifications when prompted.
+            Your browser's push subscription is stored against your profile.
+          </div>
+        </div>
+        <div class="step">
+          <div class="step-num">2</div>
+          <div class="step-body">
+            <strong>Add more browsers.</strong>
+            From your profile, generate a link code and enter it on another device.
+            Registering at least two browsers is strongly recommended: there are no passwords,
+            so if your only registered browser's subscription breaks (e.g. you clear site data),
+            a second browser is how you get back in.
+          </div>
+        </div>
+        <div class="step">
+          <div class="step-num">3</div>
+          <div class="step-body">
+            <strong>Create a send endpoint.</strong>
+            On your profile page, click "New endpoint". You get a URL like
+            <code>/api/send/&lt;token&gt;</code>. You can choose which browsers receive notifications
+            from each endpoint.
+          </div>
+        </div>
+        <div class="step">
+          <div class="step-num">4</div>
+          <div class="step-body">
+            <strong>POST to it.</strong>
+            Send a JSON body, form data, or HTTP headers from anywhere.
+            The targeted browsers receive the notification instantly.
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- FEATURES -->
+    <div class="section" id="features">
+      <h2>Features</h2>
+      <p>
+        You can register up to 30 browsers across any number of devices, and create up to 5 send endpoints
+        per profile. Each send endpoint and web form can be configured to notify only a subset of those
+        browsers, so you can route different alerts to different devices rather than sending everything
+        everywhere.
+      </p>
+      <p>
+        Endpoints can be created one per project, alert source, or use case, each
+        independently configured with its own URL, notification defaults, and browser targets. Each endpoint
+        can have preset values for any notification field (message, title, icon, URL, tag, TTL, urgency), and
+        you control which of those fields a caller is allowed to override at send time.
+      </p>
+      <p>
+        Endpoint URLs contain a long random token. By default this is the only protection, but you can
+        optionally require a separate auth token on a per-endpoint basis, supplied as a request header or
+        query string parameter. If an endpoint URL is leaked regardless, delete it and create a new one
+        with a fresh token. The old URL stops working immediately.
+      </p>
+      <p>
+        Each endpoint can optionally expose a web form at a separate URL, letting anyone with that link send
+        a notification from their browser without ever seeing the API endpoint token. Pairing codes let you add
+        browsers to an existing profile from a new device using a short-lived 6-digit code. The profile page
+        shows per-endpoint and per-browser send counts for the last hour.
+      </p>
+    </div>
+
+    <!-- ACCESS AND SECURITY -->
+    <div class="section" id="access">
+      <h2>Access and security</h2>
+      <p>
+        There are no passwords. A profile is accessed by being registered as a browser on it.
+        The pairing code flow is the only way to add browsers to an existing profile.
+      </p>
+      <p>
+        Because of this, it is important to keep at least two browsers registered. If your only
+        registered browser's push subscription becomes invalid (clearing site data, reinstalling the browser,
+        OS reinstall), you lose access to the profile and cannot recover it. A second registered browser
+        on another device is your fallback.
+      </p>
+      <p>
+        Send endpoint URLs contain a long random token. This is the only protection: anyone who has
+        the URL can send notifications to the targeted browsers. If a URL is leaked or compromised,
+        delete the endpoint and create a new one with a fresh random token. The old URL immediately
+        stops working.
+      </p>
+      <p>
+        Web forms use a separate token from the send endpoint and only allow form submissions,
+        so sharing a form URL does not expose the API endpoint token.
+      </p>
+    </div>
+
+    <!-- SENDING NOTIFICATIONS -->
+    <div class="section" id="sending">
+      <h2>Sending notifications</h2>
+      <p>
+        Sending a notification is a single HTTP POST to your endpoint URL. The design goal is to be
+        compatible with whatever system is doing the sending, whether that is a shell script, a cron job,
+        a monitoring tool, or an existing webhook from a third-party service.
+      </p>
+      <p>
+        Each endpoint accepts one of three input formats: <strong>JSON</strong> (the default), URL-encoded
+        or multipart <strong>form data</strong>, or values read from <strong>HTTP headers</strong>
+        (<code>X-Msg</code>, <code>X-Title</code>, etc.). The headers format is particularly useful when
+        integrating with a service that sends a fixed body you cannot control, such as Grafana or Alertmanager.
+      </p>
+      <p>
+        The notification fields you can set are: <code>msg</code> (body text), <code>title</code>,
+        <code>url</code> (opened on click), <code>icon</code>, <code>tag</code> (replaces an earlier
+        notification with the same tag), <code>topic</code> (replaces a queued message if the browser is
+        offline), <code>ttl</code> (seconds to hold while offline, default 86400), and <code>urgency</code>
+        (<code>very-low</code>, <code>low</code>, <code>normal</code>, or <code>high</code>).
+      </p>
+      <p>
+        For each field you can set a preset value on the endpoint, and independently control whether the
+        caller is allowed to override it. This means you can, for example, lock the title and icon to match
+        a particular source while still letting the caller supply the message text. The curl command on your
+        profile page updates dynamically to reflect your current endpoint configuration, so you always have
+        a ready-to-use example to copy.
+      </p>
+    </div>
+
+    <!-- WEB FORMS -->
+    <div class="section" id="web-forms">
+      <h2>Web forms</h2>
+      <p>
+        Each send endpoint can expose a web form at <code>/&lt;username&gt;/&lt;slug&gt;</code>.
+        Anyone with that URL can fill in a short form in their browser to trigger a notification.
+      </p>
+      <p>
+        The form URL uses a separate token and only permits form submissions, not arbitrary API access.
+        You can configure which browsers the form notifies independently of the main endpoint.
+        The slug can be customised or the form disabled at any time from the endpoint panel.
+      </p>
+    </div>
+
+    <!-- GUEST SUBSCRIPTIONS -->
+    <div class="section" id="guests">
+      <h2>Guest subscriptions</h2>
+      <p>
+        Profile owners can enable guest signups, which lets other people subscribe to receive notifications
+        from that profile. Guests appear in the owner's browser list (marked as guests).
+      </p>
+      <p>
+        Each send endpoint and web form can be configured to target any subset of browsers, including guest browsers.
+        Guests cannot manage the profile, create endpoints, or see any credentials.
+        They can unsubscribe themselves at any time, and the profile owner can remove any guest browser.
+      </p>
+    </div>
+
+    <!-- RATE LIMITS -->
+    <div class="section" id="rate-limits">
+      <h2>Limits</h2>
+      <p>
+        Each profile is limited to 5 send endpoints and 30 registered browsers. These numbers were picked
+        arbitrarily to match the intended use case: Automation for one person or small team across a handful of
+        devices and integrations. They are not meant to be punishing.
+      </p>
+      <p>
+        If you are doing something non-scummy and need more, <a href="#contact">get in touch</a> and I can
+        raise them.
+      </p>
+      <p>
+        Rate limits also apply per endpoint and per browser to prevent bursts. Specific numbers are not
+        published to avoid gaming, but occasional alerts from scripts or webhook integrations will not come
+        close. Rate-limited requests receive a <code>429 Too Many Requests</code> response.
+      </p>
+    </div>
+
+    <!-- SERVICE STATUS -->
+    <div class="section" id="status">
+      <h2>Service status and expectations</h2>
+      <div class="notice">
+        <strong>Please read before relying on this service.</strong>
+      </div>
+      <p>
+        push8030 is a personal side project, not a commercial service.
+        It runs on a single server with no redundancy, no SLA, and no uptime guarantee.
+        Notifications may be delayed, dropped, or fail silently if the server is down, restarting, or under load.
+      </p>
+      <p>
+        It is intended for casual, non-critical use: personal monitoring, convenience alerts, hobby automation.
+        Please do not use it for anything where a missed notification would cause real problems, such as
+        production incident alerting, medical reminders, or financial transactions.
+      </p>
+      <p>
+        The service may go offline, change, or be discontinued at any time without notice.
+        Your data (browser subscriptions, endpoint configuration) is stored in a local database on the server
+        and is not backed up to any external system.
+      </p>
+    </div>
+
+    <!-- PRIVACY -->
+    <div class="section" id="privacy">
+      <h2>Privacy policy</h2>
+      <p>
+        push8030 stores only what is necessary to deliver notifications:
+        your chosen username, your browser's Web Push subscription endpoint (provided by your browser/OS vendor),
+        and your endpoint configuration.
+      </p>
+      <p>
+        <strong>Your data is never shared with anyone, ever.</strong>
+        There are no analytics, no advertising, no third-party tracking scripts, and no external services
+        that receive your data beyond the browser push infrastructure (such as FCM or APNs) that your device
+        already uses for all web push notifications.
+      </p>
+      <p>
+        Notification content (message text, title, etc.) is transmitted to your browser's push server
+        encrypted using VAPID keys held on this server. The browser vendor (Google, Apple, Mozilla, etc.)
+        cannot read the content of your notifications. I could read them if I chose to, but I am not
+        logging or inspecting message content. If I notice usage patterns that look like abuse, I may take
+        a look and may delete a profile if I do not like what I see.
+      </p>
+      <p>
+        No logs of notification content are retained beyond what is needed to show the per-hour send counts
+        visible in the UI. You can delete your profile and all associated data at any time by removing all
+        browsers from your profile.
+      </p>
+    </div>
+
+    <!-- FAQ -->
+    <div class="section" id="faq">
+      <h2>FAQ</h2>
+
+      <div class="faq-item">
+        <div class="faq-q">Do notifications work when the browser is closed?</div>
+        <div class="faq-a">
+          Yes. Web Push notifications are delivered by your OS/browser vendor's push infrastructure,
+          not by a tab staying open. The browser does not need to be running.
+          You do need to have notifications enabled for this site in your browser settings.
+        </div>
+      </div>
+
+      <div class="faq-item">
+        <div class="faq-q">How do I add a second browser or device?</div>
+        <div class="faq-a">
+          On your profile page, click "Link code" to generate a 6-digit code (valid for 5 minutes).
+          Open the home page on the other device and enter the code in the "Join existing profile" section.
+        </div>
+      </div>
+
+      <div class="faq-item">
+        <div class="faq-q">Do all my browsers have to receive every notification?</div>
+        <div class="faq-a">
+          No. Each send endpoint and web form can be configured to target any subset of your registered browsers.
+          For example, you can have work alerts go only to your laptop and personal alerts go to your phone.
+        </div>
+      </div>
+
+      <div class="faq-item">
+        <div class="faq-q">What happens if I clear my browser data or reinstall?</div>
+        <div class="faq-a">
+          Clearing site data or uninstalling the browser revokes the push subscription.
+          The browser will appear dead in your profile (push attempts return a 410 or 404 from the browser vendor).
+          Use the "Prune dead browsers" button to clean them up, then re-register.
+          This is why keeping a second registered browser is recommended: it is how you get back in without one.
+        </div>
+      </div>
+
+      <div class="faq-item">
+        <div class="faq-q">What if I lose access to my profile?</div>
+        <div class="faq-a">
+          If all your registered browsers' subscriptions are invalidated and you have no other registered device,
+          there is no password recovery path. The profile would need to be manually cleared on the server side.
+          <a href="#contact">Get in touch</a> if this happens.
+        </div>
+      </div>
+
+      <div class="faq-item">
+        <div class="faq-q">Can I use this from a shell script?</div>
+        <div class="faq-a">
+          Yes. A simple <code>curl</code> POST is all you need.
+          The curl command for each endpoint is shown on your profile page for easy copy-paste.
+        </div>
+      </div>
+
+      <div class="faq-item">
+        <div class="faq-q">Is this open source?</div>
+        <div class="faq-a">
+          Not currently. There are no plans to open-source or monetise it. It is a personal project.
+          That said, if that changes, it will be announced here.
+        </div>
+      </div>
+
+      <div class="faq-item">
+        <div class="faq-q">Can I self-host my own instance?</div>
+        <div class="faq-a">
+          The code is not publicly released, so not right now. If you are interested, feel free to
+          <a href="#contact">reach out</a>.
+        </div>
+      </div>
+
+      <div class="faq-item">
+        <div class="faq-q">Will there be a paid plan?</div>
+        <div class="faq-a">
+          No plans for that. This is not a business.
+        </div>
+      </div>
+
+      <div class="faq-item">
+        <div class="faq-q">What browsers are supported?</div>
+        <div class="faq-a">
+          Any browser that supports the Web Push API and Service Workers: Chrome, Firefox, Edge, and most
+          modern browsers on desktop and Android. Safari on iOS 16.4+ and macOS Ventura+ also supports Web Push
+          when the site is added to the home screen or installed as a PWA.
+        </div>
+      </div>
+
+      <div class="faq-item">
+        <div class="faq-q">My notification did not arrive. What happened?</div>
+        <div class="faq-a">
+          Check the per-browser status on your profile page, which shows the last push result for each browser.
+          Common causes: notification permission was revoked, the push subscription expired, the device was offline
+          longer than the TTL, or the push vendor (Google/Apple) rejected the message.
+          A <code>410 Gone</code> response from the vendor means the subscription is permanently invalid.
+          Remove that browser and re-register it.
+        </div>
+      </div>
+    </div>
+
+    <!-- CONTACT -->
+    <div class="section" id="contact">
+      <h2>Contact</h2>
+      <div class="contact-box">
+        <p>Questions, feedback, something broken, or anything else, please get in touch.</p>
+        <p>Happy to hear from anyone using this, for any reason.</p>
+        <p style="margin-top:16px;"><a href="mailto:ollybee+push8030@gmail.com">ollybee+push8030@gmail.com</a></p>
+      </div>
+    </div>
+
+  </div>
+</body>
+</html>

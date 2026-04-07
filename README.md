@@ -1,4 +1,4 @@
-# WebNotify
+# push8030
 
 A self-hosted web push notification gateway. You register one or more browsers, create named send endpoints, then POST to an endpoint URL from any script or webhook to deliver a browser notification — no app, no email, no third-party service.
 
@@ -16,27 +16,36 @@ Designed to bridge tools like Grafana, Alertmanager, or custom shell scripts to 
 
 Browser registration uses a pairing-code flow so the same profile can be accessed from multiple browsers without a password. A profile and its username are freed when the last browser is removed.
 
+Usernames must be 2–32 characters (letters, digits, hyphens, underscores). A blocklist of reserved names is enforced at registration time — these include names that conflict with top-level routes (`api`, `docs`, `sw`) and administratively sensitive names (`admin`, `root`, `support`, etc.).
+
 ## Core Files
 
 | File | Role |
 |------|------|
 | `main.go` | Entire backend: HTTP handlers, BoltDB persistence, VAPID key management, Web Push dispatch |
 | `static/profile.html` | Single-page profile UI — browser list, endpoint list, config panel, curl example, test button. Rendered server-side as a Go template (injects `username`). All subsequent data loaded via fetch. |
+| `static/form.html` | Web form page — allows anyone with the form URL to send a notification via a browser form. Rendered server-side (injects `username` and `formToken`). |
 | `static/index.html` | Landing page — username entry / registration start |
 | `static/sw.js` | Service worker — handles `push` events and `notificationclick`. Uses `skipWaiting` + `clients.claim` for immediate activation. |
 
 ## Data Model (`main.go`)
 
-All state is in a single BoltDB file (`webnotify.db`). Six buckets:
+All state is in a single BoltDB file (`webnotify.db`). Ten buckets:
 
 | Bucket | Key | Value |
 |--------|-----|-------|
-| `homes` | username | `homeRecord` — profile creation time |
-| `subs` | browser token (hex) | `subRecord` — Web Push subscription + label |
+| `homes` | username | `homeRecord` — profile creation time, guest signups flag |
+| `subs` | browser token (hex) | `subRecord` — Web Push subscription, label, guest flag, last push status/time, push count |
 | `endpoints_index` | push endpoint URL | browser token (dedup guard) |
-| `send_endpoints` | send token (hex) | `sendEndpRecord` — name, username, browser token list, `EndpointConfig` |
+| `send_endpoints` | send token (hex) | `sendEndpRecord` — name, username, browser token list, `EndpointConfig`, form token, send/form counts |
 | `paircodes` | 6-digit code | `pairCodeRecord` — username + expiry (5 min TTL) |
 | `vapid` | `"private"` / `"public"` | VAPID key pair (generated once on first run) |
+| `form_tokens` | `username/formToken` | send endpoint token — maps form slugs to their send endpoint |
+| `endp_events` | token + timestamp | empty — timestamped invocation log for per-hour endpoint counts |
+| `browser_events` | token + timestamp | empty — timestamped push log for per-hour browser counts |
+| `form_events` | token + timestamp | empty — timestamped form submission log for per-hour form counts |
+
+Event buckets store keys of the form `<32-byte-token> + 0x00 + <8-byte big-endian nanosecond timestamp>`. Only events from the last 2 hours are retained; older entries are pruned on write.
 
 ## Endpoint Configuration (`EndpointConfig`)
 
@@ -53,31 +62,60 @@ Default for new endpoints: `msg` has `Override: true`, `Value: "Hello World"` �
 ## API Routes
 
 ```
-GET  /                                                   landing page
-GET  /{username}                                         profile page
-GET  /sw.js                                              service worker
-GET  /api/vapid-public-key                               VAPID public key
+GET  /                                                         landing page
+GET  /{username}                                               profile page
+GET  /{username}/{formToken}                                   web form page
+GET  /sw.js                                                    service worker
+GET  /api/vapid-public-key                                     VAPID public key
 
-POST /api/check-browser                                  check if browser is registered
-POST /api/register                                       register new profile + browser
-POST /api/recover                                        start pairing from existing profile
-POST /api/join                                           complete pairing with code
+POST /api/check-browser                                        check if browser is registered
+POST /api/register                                             register new profile + browser
+POST /api/recover                                              start pairing from existing profile
+POST /api/join                                                 complete pairing with code
 
-POST   /api/profile/{username}/link-code                 generate pairing code
-GET    /api/profile/{username}/browsers                  list browsers
-PATCH  /api/profile/{username}/browsers/{token}          rename browser
-DELETE /api/profile/{username}/browsers/{token}          remove browser (cleans up profile if last)
+POST   /api/profile/{username}/link-code                       generate pairing code
+GET    /api/profile/{username}/browsers                        list browsers
+PATCH  /api/profile/{username}/browsers/{token}                rename browser
+DELETE /api/profile/{username}/browsers/{token}                remove browser (cleans up profile if last)
+DELETE /api/profile/{username}/browsers                        prune all dead (410/404) browsers
 
-GET    /api/profile/{username}/endpoints                 list send endpoints
-POST   /api/profile/{username}/endpoints                 create endpoint
-PATCH  /api/profile/{username}/endpoints/{token}         rename / retarget endpoint
-PUT    /api/profile/{username}/endpoints/{token}/config  update EndpointConfig
-DELETE /api/profile/{username}/endpoints/{token}         delete endpoint
+GET    /api/profile/{username}/settings                        get profile settings (guest signup toggle)
+PUT    /api/profile/{username}/settings                        update profile settings
 
-POST /api/send/{endpointToken}                           send notification (unauthenticated by default)
+POST   /api/profile/{username}/subscribe                       register a guest browser on this profile
+DELETE /api/profile/{username}/subscribe                       unregister a guest browser
+
+GET    /api/profile/{username}/endpoints                       list send endpoints
+POST   /api/profile/{username}/endpoints                       create endpoint
+PATCH  /api/profile/{username}/endpoints/{token}               rename / retarget endpoint
+PUT    /api/profile/{username}/endpoints/{token}/config        update EndpointConfig
+POST   /api/profile/{username}/endpoints/{token}/form          enable web form (returns form URL)
+PATCH  /api/profile/{username}/endpoints/{token}/form          update form slug
+DELETE /api/profile/{username}/endpoints/{token}/form          disable web form
+DELETE /api/profile/{username}/endpoints/{token}               delete endpoint
+
+GET  /api/form/{username}/{formToken}                          get public form config (no auth credentials)
+POST /api/form/{username}/{formToken}/send                     send notification via web form
+
+POST /api/send/{endpointToken}                                 send notification (unauthenticated by default)
 ```
 
-Profile management routes require a `X-Browser-Token` header matching a registered browser on that profile.
+Profile management routes require a `X-Browser-Endpoint` header matching a registered (non-guest) browser on that profile.
+
+### Guest browsers
+
+Any visitor can subscribe to receive notifications from a profile via `POST /api/profile/{username}/subscribe`. Guest browsers:
+- Appear in the owner's browser list (marked `is_guest: true`)
+- Receive pushes from all send endpoints that include their token
+- Cannot access profile management routes
+- Can unsubscribe themselves via `DELETE /api/profile/{username}/subscribe`
+- Are cleaned up automatically when the last owner browser removes the profile
+
+The profile owner can disable guest signups via the settings API.
+
+### Web forms
+
+Each send endpoint can optionally expose a web form at `/{username}/{formToken}`. When enabled, anyone with the URL can submit a notification via their browser. The form slug defaults to a random hex token and can be customised. Auth credentials are never sent to the form page.
 
 ## Running
 

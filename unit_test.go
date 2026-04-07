@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // --- validUsername ---
@@ -420,6 +421,143 @@ func TestParseIncomingFields_Headers(t *testing.T) {
 		fields := parseIncomingFields(r, RequestFormatHeaders)
 		if _, ok := fields["title"]; ok {
 			t.Error("title should be absent when X-Title header not set")
+		}
+	})
+}
+
+// --- rateLimiter ---
+
+func TestRateLimiter(t *testing.T) {
+	t.Parallel()
+
+	t.Run("allows requests within limit", func(t *testing.T) {
+		t.Parallel()
+		rl := &rateLimiter{windows: make(map[string][]time.Time)}
+		limits := []rateLimit{{3, time.Minute}}
+		for i := 0; i < 3; i++ {
+			if !rl.allow("key", limits) {
+				t.Errorf("request %d should be allowed", i+1)
+			}
+		}
+	})
+
+	t.Run("blocks when limit reached", func(t *testing.T) {
+		t.Parallel()
+		rl := &rateLimiter{windows: make(map[string][]time.Time)}
+		limits := []rateLimit{{3, time.Minute}}
+		for i := 0; i < 3; i++ {
+			rl.allow("key", limits)
+		}
+		if rl.allow("key", limits) {
+			t.Error("4th request should be blocked after limit of 3")
+		}
+	})
+
+	t.Run("different keys are independent", func(t *testing.T) {
+		t.Parallel()
+		rl := &rateLimiter{windows: make(map[string][]time.Time)}
+		limits := []rateLimit{{1, time.Minute}}
+		rl.allow("key1", limits)
+		if !rl.allow("key2", limits) {
+			t.Error("key2 should be independent from key1")
+		}
+	})
+
+	t.Run("entries outside window not counted", func(t *testing.T) {
+		t.Parallel()
+		rl := &rateLimiter{windows: make(map[string][]time.Time)}
+		limits := []rateLimit{{2, time.Second}}
+		// Inject two timestamps already outside the 1-second window
+		old := time.Now().Add(-2 * time.Second)
+		rl.mu.Lock()
+		rl.windows["key"] = []time.Time{old, old}
+		rl.mu.Unlock()
+		if !rl.allow("key", limits) {
+			t.Error("first request after window expiry should be allowed")
+		}
+		if !rl.allow("key", limits) {
+			t.Error("second request after window expiry should be allowed")
+		}
+	})
+
+	t.Run("tighter window enforced even when longer window is not full", func(t *testing.T) {
+		t.Parallel()
+		rl := &rateLimiter{windows: make(map[string][]time.Time)}
+		limits := []rateLimit{
+			{10, time.Hour},  // generous hourly limit
+			{2, time.Second}, // tight per-second limit
+		}
+		rl.allow("key", limits)
+		rl.allow("key", limits)
+		// Per-second limit exhausted even though hourly is far from full
+		if rl.allow("key", limits) {
+			t.Error("third request should be blocked by per-second limit")
+		}
+	})
+}
+
+func TestRateLimiter_Cleanup(t *testing.T) {
+	t.Parallel()
+	rl := &rateLimiter{windows: make(map[string][]time.Time)}
+	rl.mu.Lock()
+	rl.windows["stale"] = []time.Time{time.Now().Add(-26 * time.Hour)}
+	rl.windows["fresh"] = []time.Time{time.Now()}
+	rl.mu.Unlock()
+
+	rl.cleanup()
+
+	rl.mu.Lock()
+	_, hasStale := rl.windows["stale"]
+	_, hasFresh := rl.windows["fresh"]
+	rl.mu.Unlock()
+
+	if hasStale {
+		t.Error("stale key should be removed by cleanup")
+	}
+	if !hasFresh {
+		t.Error("fresh key should be retained by cleanup")
+	}
+}
+
+// --- clientIP ---
+
+func TestClientIP(t *testing.T) {
+	t.Parallel()
+
+	t.Run("first IP from X-Forwarded-For chain", func(t *testing.T) {
+		t.Parallel()
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("X-Forwarded-For", "1.2.3.4, 5.6.7.8, 9.10.11.12")
+		if got := clientIP(r); got != "1.2.3.4" {
+			t.Errorf("clientIP = %q, want 1.2.3.4", got)
+		}
+	})
+
+	t.Run("single X-Forwarded-For value", func(t *testing.T) {
+		t.Parallel()
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("X-Forwarded-For", "1.2.3.4")
+		if got := clientIP(r); got != "1.2.3.4" {
+			t.Errorf("clientIP = %q, want 1.2.3.4", got)
+		}
+	})
+
+	t.Run("falls back to RemoteAddr", func(t *testing.T) {
+		t.Parallel()
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = "10.0.0.1:12345"
+		if got := clientIP(r); got != "10.0.0.1" {
+			t.Errorf("clientIP = %q, want 10.0.0.1", got)
+		}
+	})
+
+	t.Run("X-Forwarded-For takes precedence over RemoteAddr", func(t *testing.T) {
+		t.Parallel()
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = "127.0.0.1:9999"
+		r.Header.Set("X-Forwarded-For", "203.0.113.5")
+		if got := clientIP(r); got != "203.0.113.5" {
+			t.Errorf("clientIP = %q, want 203.0.113.5", got)
 		}
 	})
 }
