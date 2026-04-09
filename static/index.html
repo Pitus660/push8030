@@ -254,26 +254,17 @@
       return Uint8Array.from([...raw].map(c => c.charCodeAt(0)));
     }
 
-    async function getVapidKey() {
-      const res = await fetch('/api/vapid-public-key');
-      const data = await res.json();
-      return data.publicKey;
-    }
-
-    async function getOrCreateSubscription() {
+    async function subscribeWithKey(vapidKey) {
       const reg = await navigator.serviceWorker.register('/sw.js');
       await navigator.serviceWorker.ready;
-      const vapidKey = await getVapidKey();
-      let sub = await reg.pushManager.getSubscription();
-      if (!sub) {
-        const perm = await Notification.requestPermission();
-        if (perm !== 'granted') throw new Error('Notification permission denied');
-        sub = await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(vapidKey),
-        });
-      }
-      return sub;
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') throw new Error('Notification permission denied');
+      const existing = await reg.pushManager.getSubscription();
+      if (existing) await existing.unsubscribe();
+      return reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(vapidKey),
+      });
     }
 
     async function init() {
@@ -360,23 +351,28 @@
 
       registerBtn.disabled = true;
       try {
-        setStatus(registerStatus, 'Requesting permission...', 'loading');
-        const sub = await getOrCreateSubscription();
-
-        setStatus(registerStatus, 'Registering...', 'loading');
-        const res = await fetch('/api/register', {
+        setStatus(registerStatus, 'Checking username...', 'loading');
+        const claimRes = await fetch('/api/register', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ subscription: sub.toJSON(), username }),
+          body: JSON.stringify({ username }),
         });
+        if (!claimRes.ok) throw new Error(await claimRes.text());
+        const { publicKey, setupToken } = await claimRes.json();
 
-        if (!res.ok) {
-          throw new Error(await res.text());
-        }
+        setStatus(registerStatus, 'Requesting permission...', 'loading');
+        const sub = await subscribeWithKey(publicKey);
 
-        const data = await res.json();
+        setStatus(registerStatus, 'Registering...', 'loading');
+        const setupRes = await fetch(`/api/profile/${encodeURIComponent(username)}/complete-setup`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ subscription: sub.toJSON(), setupToken }),
+        });
+        if (!setupRes.ok) throw new Error(await setupRes.text());
+
         setStatus(registerStatus, '&#10003; Registered!', 'success');
-        setTimeout(() => { window.location.href = '/' + encodeURIComponent(data.username); }, 500);
+        setTimeout(() => { window.location.href = '/' + encodeURIComponent(username); }, 500);
       } catch (err) {
         setStatus(registerStatus, 'Error: ' + err.message, 'error');
         registerBtn.disabled = false;
@@ -396,8 +392,13 @@
 
       joinBtn.disabled = true;
       try {
+        setStatus(joinStatus, 'Looking up code...', 'loading');
+        const keyRes = await fetch(`/api/join-key?code=${encodeURIComponent(code)}`);
+        if (!keyRes.ok) throw new Error(await keyRes.text());
+        const { publicKey } = await keyRes.json();
+
         setStatus(joinStatus, 'Requesting permission...', 'loading');
-        const sub = await getOrCreateSubscription();
+        const sub = await subscribeWithKey(publicKey);
 
         setStatus(joinStatus, 'Joining...', 'loading');
         const res = await fetch('/api/join', {
@@ -405,10 +406,7 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ subscription: sub.toJSON(), code }),
         });
-
-        if (!res.ok) {
-          throw new Error(await res.text());
-        }
+        if (!res.ok) throw new Error(await res.text());
 
         const data = await res.json();
         setStatus(joinStatus, '&#10003; Joined!', 'success');

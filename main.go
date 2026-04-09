@@ -162,6 +162,9 @@ func clientIP(r *http.Request) string {
 type homeRecord struct {
 	CreatedAt            time.Time `json:"created_at"`
 	GuestSignupsDisabled bool      `json:"guest_signups_disabled,omitempty"`
+	VAPIDPublicKey       string    `json:"vapid_public_key,omitempty"`
+	VAPIDPrivateKey      string    `json:"vapid_private_key,omitempty"`
+	SetupToken           string    `json:"setup_token,omitempty"`
 }
 
 type subRecord struct {
@@ -322,6 +325,7 @@ func newMux() *http.ServeMux {
 	mux.HandleFunc("GET /docs", handleDocs)
 	mux.HandleFunc("GET /sw.js", handleSW)
 	mux.HandleFunc("GET /api/vapid-public-key", handleVapidKey)
+	mux.HandleFunc("GET /api/join-key", handleJoinKey)
 
 	mux.HandleFunc("POST /api/check-browser", handleCheckBrowser)
 	mux.HandleFunc("POST /api/register", handleRegister)
@@ -333,6 +337,9 @@ func newMux() *http.ServeMux {
 
 	mux.HandleFunc("GET /api/form/{username}/{formToken}", handleGetFormConfig)
 	mux.HandleFunc("POST /api/form/{username}/{formToken}/send", handleFormSend)
+
+	mux.HandleFunc("GET /api/profile/{username}/vapid-public-key", handleProfileVapidKey)
+	mux.HandleFunc("POST /api/profile/{username}/complete-setup", handleCompleteSetup)
 
 	mux.HandleFunc("POST /api/profile/{username}/subscribe", handleGuestSubscribe)
 	mux.HandleFunc("DELETE /api/profile/{username}/subscribe", handleGuestUnsubscribe)
@@ -425,6 +432,57 @@ func handleVapidKey(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]string{"publicKey": vapidPub})
 }
 
+func handleProfileVapidKey(w http.ResponseWriter, r *http.Request) {
+	username := r.PathValue("username")
+	pubKey := vapidPub // fallback for profiles without per-profile keys
+	db.View(func(tx *bolt.Tx) error {
+		data := tx.Bucket(bucketHomes).Get([]byte(username))
+		if data == nil {
+			return nil
+		}
+		var home homeRecord
+		if json.Unmarshal(data, &home) == nil && home.VAPIDPublicKey != "" {
+			pubKey = home.VAPIDPublicKey
+		}
+		return nil
+	})
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{"publicKey": pubKey})
+}
+
+func handleJoinKey(w http.ResponseWriter, r *http.Request) {
+	code := r.URL.Query().Get("code")
+	if code == "" {
+		http.Error(w, "missing code", 400)
+		return
+	}
+	pubKey := vapidPub // fallback
+	db.View(func(tx *bolt.Tx) error {
+		codeData := tx.Bucket(bucketPaircodes).Get([]byte(code))
+		if codeData == nil {
+			return nil
+		}
+		var rec pairCodeRecord
+		if err := json.Unmarshal(codeData, &rec); err != nil {
+			return nil
+		}
+		if time.Now().After(rec.ExpiresAt) {
+			return nil
+		}
+		homeData := tx.Bucket(bucketHomes).Get([]byte(rec.Username))
+		if homeData == nil {
+			return nil
+		}
+		var home homeRecord
+		if json.Unmarshal(homeData, &home) == nil && home.VAPIDPublicKey != "" {
+			pubKey = home.VAPIDPublicKey
+		}
+		return nil
+	})
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{"publicKey": pubKey})
+}
+
 func handleProfilePage(w http.ResponseWriter, r *http.Request) {
 	username := r.PathValue("username")
 	var exists bool
@@ -494,19 +552,74 @@ func handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Subscription webpush.Subscription `json:"subscription"`
-		Username     string               `json:"username"`
+		Username string `json:"username"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid JSON", 400)
 		return
 	}
-	if req.Subscription.Endpoint == "" {
-		http.Error(w, "missing subscription endpoint", 400)
-		return
-	}
 	if !validUsername(req.Username) {
 		http.Error(w, "invalid username: 2-32 chars, letters/numbers/hyphens/underscores only, and must not be a reserved name", 400)
+		return
+	}
+
+	privKey, pubKey, err := webpush.GenerateVAPIDKeys()
+	if err != nil {
+		http.Error(w, "server error", 500)
+		return
+	}
+	setupToken, err := generateToken()
+	if err != nil {
+		http.Error(w, "server error", 500)
+		return
+	}
+
+	now := time.Now()
+	err = db.Update(func(tx *bolt.Tx) error {
+		if tx.Bucket(bucketHomes).Get([]byte(req.Username)) != nil {
+			return fmt.Errorf("username taken")
+		}
+		homeData, _ := json.Marshal(homeRecord{
+			CreatedAt:       now,
+			VAPIDPublicKey:  pubKey,
+			VAPIDPrivateKey: privKey,
+			SetupToken:      setupToken,
+		})
+		return tx.Bucket(bucketHomes).Put([]byte(req.Username), homeData)
+	})
+
+	if err != nil {
+		switch err.Error() {
+		case "username taken":
+			http.Error(w, "Username already taken", 409)
+		default:
+			log.Printf("register error: %v", err)
+			http.Error(w, "server error", 500)
+		}
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	json.NewEncoder(w).Encode(map[string]string{
+		"publicKey":  pubKey,
+		"setupToken": setupToken,
+	})
+}
+
+func handleCompleteSetup(w http.ResponseWriter, r *http.Request) {
+	username := r.PathValue("username")
+
+	var req struct {
+		Subscription webpush.Subscription `json:"subscription"`
+		SetupToken   string               `json:"setupToken"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid JSON", 400)
+		return
+	}
+	if req.Subscription.Endpoint == "" || req.SetupToken == "" {
+		http.Error(w, "missing fields", 400)
 		return
 	}
 
@@ -520,46 +633,56 @@ func handleRegister(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 
 	err = db.Update(func(tx *bolt.Tx) error {
-		if tx.Bucket(bucketHomes).Get([]byte(req.Username)) != nil {
-			return fmt.Errorf("username taken")
+		homeData := tx.Bucket(bucketHomes).Get([]byte(username))
+		if homeData == nil {
+			return fmt.Errorf("not found")
+		}
+		var home homeRecord
+		if err := json.Unmarshal(homeData, &home); err != nil {
+			return err
+		}
+		if home.SetupToken == "" || home.SetupToken != req.SetupToken {
+			return fmt.Errorf("invalid setup token")
 		}
 		if tx.Bucket(bucketEndpIdx).Get([]byte(req.Subscription.Endpoint)) != nil {
 			return fmt.Errorf("browser already registered")
 		}
 
-		homeData, _ := json.Marshal(homeRecord{CreatedAt: now})
-		if err := tx.Bucket(bucketHomes).Put([]byte(req.Username), homeData); err != nil {
+		home.SetupToken = ""
+		updatedHome, _ := json.Marshal(home)
+		if err := tx.Bucket(bucketHomes).Put([]byte(username), updatedHome); err != nil {
 			return err
 		}
 
 		subData, _ := json.Marshal(subRecord{
 			Sub:       req.Subscription,
-			Username:  req.Username,
+			Username:  username,
 			Label:     label,
 			CreatedAt: now,
 		})
 		if err := tx.Bucket(bucketSubs).Put([]byte(subToken), subData); err != nil {
 			return err
 		}
-
 		return tx.Bucket(bucketEndpIdx).Put([]byte(req.Subscription.Endpoint), []byte(subToken))
 	})
 
 	if err != nil {
 		switch err.Error() {
-		case "username taken":
-			http.Error(w, "Username already taken", 409)
+		case "not found":
+			http.Error(w, "profile not found", 404)
+		case "invalid setup token":
+			http.Error(w, "invalid or expired setup token", 400)
 		case "browser already registered":
 			http.Error(w, "This browser is already registered", 409)
 		default:
-			log.Printf("register error: %v", err)
+			log.Printf("complete-setup error: %v", err)
 			http.Error(w, "server error", 500)
 		}
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"username": req.Username})
+	json.NewEncoder(w).Encode(map[string]string{"username": username})
 }
 
 func handleRecover(w http.ResponseWriter, r *http.Request) {
@@ -1840,6 +1963,7 @@ func handleFormSend(w http.ResponseWriter, r *http.Request) {
 	var ep sendEndpRecord
 	var found bool
 	var endpToken string
+	var formVapidPub, formVapidPriv string
 	db.View(func(tx *bolt.Tx) error {
 		endpTokenBytes := tx.Bucket(bucketFormTokens).Get(formBucketKey(username, formToken))
 		if endpTokenBytes == nil {
@@ -1854,6 +1978,7 @@ func handleFormSend(w http.ResponseWriter, r *http.Request) {
 		}
 		endpToken = string(endpTokenBytes)
 		found = true
+		formVapidPub, formVapidPriv = profileVapidKeys(tx, ep.Username)
 		return nil
 	})
 	if !found {
@@ -1937,8 +2062,8 @@ func handleFormSend(w http.ResponseWriter, r *http.Request) {
 				"tag":   resolved["tag"],
 			})
 			resp, err := sendNotification(payload, &sub.Sub, &webpush.Options{
-				VAPIDPublicKey:  vapidPub,
-				VAPIDPrivateKey: vapidPriv,
+				VAPIDPublicKey:  formVapidPub,
+				VAPIDPrivateKey: formVapidPriv,
 				TTL:             ttl,
 				Urgency:         urgency,
 				Topic:           topic,
@@ -2104,6 +2229,19 @@ func resolveField(callerVal string, cfg FieldConfig) string {
 	return ""
 }
 
+// profileVapidKeys returns the VAPID key pair for a profile, falling back to
+// the application-wide keys for profiles that pre-date per-profile keys.
+func profileVapidKeys(tx *bolt.Tx, username string) (pub, priv string) {
+	data := tx.Bucket(bucketHomes).Get([]byte(username))
+	if data != nil {
+		var home homeRecord
+		if json.Unmarshal(data, &home) == nil && home.VAPIDPublicKey != "" && home.VAPIDPrivateKey != "" {
+			return home.VAPIDPublicKey, home.VAPIDPrivateKey
+		}
+	}
+	return vapidPub, vapidPriv
+}
+
 // applyConfigDefaults normalises endpoints created before per-endpoint config
 // was introduced: treat them as having only msg exposed to the caller.
 func applyConfigDefaults(cfg *EndpointConfig) {
@@ -2121,12 +2259,17 @@ func handleSend(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var ep sendEndpRecord
+	var sendVapidPub, sendVapidPriv string
 	err := db.View(func(tx *bolt.Tx) error {
 		data := tx.Bucket(bucketSendEndps).Get([]byte(endpToken))
 		if data == nil {
 			return fmt.Errorf("not found")
 		}
-		return json.Unmarshal(data, &ep)
+		if err := json.Unmarshal(data, &ep); err != nil {
+			return err
+		}
+		sendVapidPub, sendVapidPriv = profileVapidKeys(tx, ep.Username)
+		return nil
 	})
 	if err != nil {
 		http.Error(w, "endpoint not found", 404)
@@ -2223,8 +2366,8 @@ func handleSend(w http.ResponseWriter, r *http.Request) {
 			})
 
 			resp, err := sendNotification(payload, &sub.Sub, &webpush.Options{
-				VAPIDPublicKey:  vapidPub,
-				VAPIDPrivateKey: vapidPriv,
+				VAPIDPublicKey:  sendVapidPub,
+				VAPIDPrivateKey: sendVapidPriv,
 				TTL:             ttl,
 				Urgency:         urgency,
 				Topic:           topic,
