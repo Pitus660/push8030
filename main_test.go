@@ -177,26 +177,39 @@ func installMockSend(t *testing.T, statusCode int) (*mockSendRecorder, func()) {
 func TestHandleRegister_Success(t *testing.T) {
 	defer setupTestDB(t)()
 
-	r := postJSON(t, "/api/register", map[string]interface{}{
-		"username":     "alice",
-		"subscription": map[string]string{"endpoint": "https://push.test/ep1"},
-	})
+	r := postJSON(t, "/api/register", map[string]string{"username": "alice"})
 	rr := serve(handleRegister, r)
-	assertStatus(t, rr, 200)
+	assertStatus(t, rr, 201)
 
 	var resp map[string]string
 	decodeJSON(t, rr, &resp)
-	if resp["username"] != "alice" {
-		t.Errorf("username = %q, want alice", resp["username"])
+	if resp["publicKey"] == "" {
+		t.Error("publicKey should be non-empty")
+	}
+	if resp["setupToken"] == "" {
+		t.Error("setupToken should be non-empty")
 	}
 
-	// Verify DB state
+	// Profile exists in DB; no browser registered yet
 	db.View(func(tx *bolt.Tx) error {
-		if tx.Bucket(bucketHomes).Get([]byte("alice")) == nil {
+		data := tx.Bucket(bucketHomes).Get([]byte("alice"))
+		if data == nil {
 			t.Error("homes[alice] missing")
+			return nil
 		}
-		if tx.Bucket(bucketEndpIdx).Get([]byte("https://push.test/ep1")) == nil {
-			t.Error("endpoints_index[ep1] missing")
+		var home homeRecord
+		if err := json.Unmarshal(data, &home); err != nil {
+			t.Errorf("unmarshal homeRecord: %v", err)
+			return nil
+		}
+		if home.VAPIDPublicKey == "" {
+			t.Error("VAPIDPublicKey not stored in homeRecord")
+		}
+		if home.VAPIDPrivateKey == "" {
+			t.Error("VAPIDPrivateKey not stored in homeRecord")
+		}
+		if home.SetupToken == "" {
+			t.Error("SetupToken not stored in homeRecord")
 		}
 		return nil
 	})
@@ -206,10 +219,7 @@ func TestHandleRegister_DuplicateUsername(t *testing.T) {
 	defer setupTestDB(t)()
 	fixtureRegistered(t, "alice")
 
-	r := postJSON(t, "/api/register", map[string]interface{}{
-		"username":     "alice",
-		"subscription": map[string]string{"endpoint": "https://push.test/ep-new"},
-	})
+	r := postJSON(t, "/api/register", map[string]string{"username": "alice"})
 	rr := serve(handleRegister, r)
 	assertStatus(t, rr, 409)
 	if !strings.Contains(rr.Body.String(), "already taken") {
@@ -217,40 +227,14 @@ func TestHandleRegister_DuplicateUsername(t *testing.T) {
 	}
 }
 
-func TestHandleRegister_DuplicateEndpoint(t *testing.T) {
-	defer setupTestDB(t)()
-	_, endpoint := fixtureRegistered(t, "alice")
-
-	r := postJSON(t, "/api/register", map[string]interface{}{
-		"username":     "bob",
-		"subscription": map[string]string{"endpoint": endpoint},
-	})
-	rr := serve(handleRegister, r)
-	assertStatus(t, rr, 409)
-}
-
 func TestHandleRegister_InvalidUsername(t *testing.T) {
 	defer setupTestDB(t)()
 
 	for _, username := range []string{"a", "user name", "user.name"} {
-		r := postJSON(t, "/api/register", map[string]interface{}{
-			"username":     username,
-			"subscription": map[string]string{"endpoint": "https://push.test/ep1"},
-		})
+		r := postJSON(t, "/api/register", map[string]string{"username": username})
 		rr := serve(handleRegister, r)
 		assertStatus(t, rr, 400)
 	}
-}
-
-func TestHandleRegister_MissingEndpoint(t *testing.T) {
-	defer setupTestDB(t)()
-
-	r := postJSON(t, "/api/register", map[string]interface{}{
-		"username":     "alice",
-		"subscription": map[string]string{"endpoint": ""},
-	})
-	rr := serve(handleRegister, r)
-	assertStatus(t, rr, 400)
 }
 
 func TestHandleRegister_MalformedJSON(t *testing.T) {
@@ -259,6 +243,252 @@ func TestHandleRegister_MalformedJSON(t *testing.T) {
 	r := httptest.NewRequest("POST", "/api/register", strings.NewReader("not json"))
 	r.Header.Set("Content-Type", "application/json")
 	rr := serve(handleRegister, r)
+	assertStatus(t, rr, 400)
+}
+
+// ---- handleCompleteSetup ----
+
+func TestHandleCompleteSetup_Success(t *testing.T) {
+	defer setupTestDB(t)()
+
+	// Step 1: claim username
+	r1 := postJSON(t, "/api/register", map[string]string{"username": "alice"})
+	rr1 := serve(handleRegister, r1)
+	assertStatus(t, rr1, 201)
+	var claimResp map[string]string
+	decodeJSON(t, rr1, &claimResp)
+
+	// Step 2: complete setup
+	r2 := postJSON(t, "/api/profile/alice/complete-setup", map[string]interface{}{
+		"subscription": map[string]string{"endpoint": "https://push.test/ep1"},
+		"setupToken":   claimResp["setupToken"],
+	})
+	withPathValue(r2, "username", "alice")
+	rr2 := serve(handleCompleteSetup, r2)
+	assertStatus(t, rr2, 200)
+
+	var resp map[string]string
+	decodeJSON(t, rr2, &resp)
+	if resp["username"] != "alice" {
+		t.Errorf("username = %q, want alice", resp["username"])
+	}
+
+	// Browser now in DB; setup token cleared
+	db.View(func(tx *bolt.Tx) error {
+		if tx.Bucket(bucketEndpIdx).Get([]byte("https://push.test/ep1")) == nil {
+			t.Error("endpoint not in index after complete-setup")
+		}
+		data := tx.Bucket(bucketHomes).Get([]byte("alice"))
+		if data == nil {
+			t.Fatal("homeRecord missing")
+		}
+		var home homeRecord
+		json.Unmarshal(data, &home)
+		if home.SetupToken != "" {
+			t.Error("SetupToken should be cleared after complete-setup")
+		}
+		return nil
+	})
+}
+
+func TestHandleCompleteSetup_InvalidToken(t *testing.T) {
+	defer setupTestDB(t)()
+
+	r1 := postJSON(t, "/api/register", map[string]string{"username": "alice"})
+	assertStatus(t, serve(handleRegister, r1), 201)
+
+	r2 := postJSON(t, "/api/profile/alice/complete-setup", map[string]interface{}{
+		"subscription": map[string]string{"endpoint": "https://push.test/ep1"},
+		"setupToken":   "wrongtoken",
+	})
+	withPathValue(r2, "username", "alice")
+	rr2 := serve(handleCompleteSetup, r2)
+	assertStatus(t, rr2, 400)
+	if !strings.Contains(rr2.Body.String(), "invalid") {
+		t.Errorf("expected 'invalid' in body, got: %s", rr2.Body.String())
+	}
+}
+
+func TestHandleCompleteSetup_TokenUsedOnce(t *testing.T) {
+	defer setupTestDB(t)()
+
+	r1 := postJSON(t, "/api/register", map[string]string{"username": "alice"})
+	rr1 := serve(handleRegister, r1)
+	assertStatus(t, rr1, 201)
+	var claimResp map[string]string
+	decodeJSON(t, rr1, &claimResp)
+
+	// First call succeeds
+	r2 := postJSON(t, "/", map[string]interface{}{
+		"subscription": map[string]string{"endpoint": "https://push.test/ep1"},
+		"setupToken":   claimResp["setupToken"],
+	})
+	withPathValue(r2, "username", "alice")
+	assertStatus(t, serve(handleCompleteSetup, r2), 200)
+
+	// Second call with same token fails
+	r3 := postJSON(t, "/", map[string]interface{}{
+		"subscription": map[string]string{"endpoint": "https://push.test/ep2"},
+		"setupToken":   claimResp["setupToken"],
+	})
+	withPathValue(r3, "username", "alice")
+	rr3 := serve(handleCompleteSetup, r3)
+	assertStatus(t, rr3, 400)
+}
+
+func TestHandleCompleteSetup_DuplicateEndpoint(t *testing.T) {
+	defer setupTestDB(t)()
+	_, existingEndpoint := fixtureRegistered(t, "bob")
+
+	r1 := postJSON(t, "/api/register", map[string]string{"username": "alice"})
+	rr1 := serve(handleRegister, r1)
+	assertStatus(t, rr1, 201)
+	var claimResp map[string]string
+	decodeJSON(t, rr1, &claimResp)
+
+	r2 := postJSON(t, "/", map[string]interface{}{
+		"subscription": map[string]string{"endpoint": existingEndpoint},
+		"setupToken":   claimResp["setupToken"],
+	})
+	withPathValue(r2, "username", "alice")
+	rr2 := serve(handleCompleteSetup, r2)
+	assertStatus(t, rr2, 409)
+}
+
+func TestHandleCompleteSetup_MissingFields(t *testing.T) {
+	defer setupTestDB(t)()
+
+	r1 := postJSON(t, "/api/register", map[string]string{"username": "alice"})
+	rr1 := serve(handleRegister, r1)
+	assertStatus(t, rr1, 201)
+	var claimResp map[string]string
+	decodeJSON(t, rr1, &claimResp)
+
+	// Missing setupToken
+	r2 := postJSON(t, "/", map[string]interface{}{
+		"subscription": map[string]string{"endpoint": "https://push.test/ep1"},
+	})
+	withPathValue(r2, "username", "alice")
+	assertStatus(t, serve(handleCompleteSetup, r2), 400)
+
+	// Missing endpoint
+	r3 := postJSON(t, "/", map[string]interface{}{
+		"setupToken": claimResp["setupToken"],
+	})
+	withPathValue(r3, "username", "alice")
+	assertStatus(t, serve(handleCompleteSetup, r3), 400)
+}
+
+// ---- handleProfileVapidKey ----
+
+func TestHandleProfileVapidKey_WithPerProfileKey(t *testing.T) {
+	defer setupTestDB(t)()
+
+	// Register a profile so it gets per-profile VAPID keys
+	r1 := postJSON(t, "/api/register", map[string]string{"username": "alice"})
+	rr1 := serve(handleRegister, r1)
+	assertStatus(t, rr1, 201)
+	var claimResp map[string]string
+	decodeJSON(t, rr1, &claimResp)
+
+	r := httptest.NewRequest("GET", "/api/profile/alice/vapid-public-key", nil)
+	withPathValue(r, "username", "alice")
+	rr := serve(handleProfileVapidKey, r)
+	assertStatus(t, rr, 200)
+
+	var resp map[string]string
+	decodeJSON(t, rr, &resp)
+	if resp["publicKey"] == "" {
+		t.Error("publicKey should be non-empty")
+	}
+	// Should match the per-profile key returned at registration
+	if resp["publicKey"] != claimResp["publicKey"] {
+		t.Errorf("profile vapid key = %q, want %q", resp["publicKey"], claimResp["publicKey"])
+	}
+}
+
+func TestHandleProfileVapidKey_FallbackToGlobal(t *testing.T) {
+	defer setupTestDB(t)()
+	// fixtureRegistered creates a profile without per-profile VAPID keys
+	fixtureRegistered(t, "alice")
+
+	r := httptest.NewRequest("GET", "/api/profile/alice/vapid-public-key", nil)
+	withPathValue(r, "username", "alice")
+	rr := serve(handleProfileVapidKey, r)
+	assertStatus(t, rr, 200)
+
+	var resp map[string]string
+	decodeJSON(t, rr, &resp)
+	if resp["publicKey"] != vapidPub {
+		t.Errorf("expected global fallback key, got %q", resp["publicKey"])
+	}
+}
+
+// ---- handleJoinKey ----
+
+func TestHandleJoinKey_ValidCode(t *testing.T) {
+	defer setupTestDB(t)()
+
+	// Register alice with per-profile VAPID keys
+	r1 := postJSON(t, "/api/register", map[string]string{"username": "alice"})
+	rr1 := serve(handleRegister, r1)
+	assertStatus(t, rr1, 201)
+	var claimResp map[string]string
+	decodeJSON(t, rr1, &claimResp)
+
+	// Complete setup so alice has a browser (needed for link code auth)
+	r2 := postJSON(t, "/", map[string]interface{}{
+		"subscription": map[string]string{"endpoint": "https://push.test/alice/ep1"},
+		"setupToken":   claimResp["setupToken"],
+	})
+	withPathValue(r2, "username", "alice")
+	assertStatus(t, serve(handleCompleteSetup, r2), 200)
+
+	// Generate a link code
+	r3 := httptest.NewRequest("POST", "/api/profile/alice/link-code", nil)
+	withBrowserEndpoint(r3, "https://push.test/alice/ep1")
+	withPathValue(r3, "username", "alice")
+	rr3 := serve(handleLinkCode, r3)
+	assertStatus(t, rr3, 200)
+	var codeResp map[string]interface{}
+	decodeJSON(t, rr3, &codeResp)
+	code := codeResp["code"].(string)
+
+	// Fetch join key for that code
+	r4 := httptest.NewRequest("GET", "/api/join-key?code="+code, nil)
+	rr4 := serve(handleJoinKey, r4)
+	assertStatus(t, rr4, 200)
+
+	var keyResp map[string]string
+	decodeJSON(t, rr4, &keyResp)
+	if keyResp["publicKey"] == "" {
+		t.Error("publicKey should be non-empty")
+	}
+	// Should return alice's per-profile key
+	if keyResp["publicKey"] != claimResp["publicKey"] {
+		t.Errorf("join key = %q, want alice's key %q", keyResp["publicKey"], claimResp["publicKey"])
+	}
+}
+
+func TestHandleJoinKey_InvalidCode(t *testing.T) {
+	defer setupTestDB(t)()
+
+	r := httptest.NewRequest("GET", "/api/join-key?code=000000", nil)
+	rr := serve(handleJoinKey, r)
+	assertStatus(t, rr, 200) // returns global fallback, not error
+
+	var resp map[string]string
+	decodeJSON(t, rr, &resp)
+	if resp["publicKey"] != vapidPub {
+		t.Errorf("expected global fallback for invalid code, got %q", resp["publicKey"])
+	}
+}
+
+func TestHandleJoinKey_MissingCode(t *testing.T) {
+	defer setupTestDB(t)()
+
+	r := httptest.NewRequest("GET", "/api/join-key", nil)
+	rr := serve(handleJoinKey, r)
 	assertStatus(t, rr, 400)
 }
 

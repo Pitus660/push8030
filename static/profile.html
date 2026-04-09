@@ -485,7 +485,7 @@
       btn.disabled = true;
       try {
         const reg = await navigator.serviceWorker.ready;
-        const keyRes = await fetch('/api/vapid-public-key');
+        const keyRes = await fetch(`/api/profile/${username}/vapid-public-key`);
         const { publicKey } = await keyRes.json();
         let sub = await reg.pushManager.getSubscription();
         if (!sub) {
