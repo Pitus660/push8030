@@ -8,17 +8,17 @@
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
     :root {
-      --bg: #0f1117;
-      --surface: #1a1d27;
-      --border: #2e3147;
-      --text: #e8eaf0;
-      --muted: #7c8099;
-      --accent: #6c63ff;
-      --accent-hover: #7b74ff;
-      --success: #22c55e;
-      --error: #ef4444;
-      --code-bg: #0d0f18;
-      --radius: 10px;
+      --bg: #f5f4f0;
+      --surface: #ffffff;
+      --border: #e2dfd8;
+      --text: #1a1917;
+      --muted: #6b6760;
+      --accent: #1a56c4;
+      --accent-hover: #1445a8;
+      --success: #166534;
+      --error: #b91c1c;
+      --input-bg: #eeece7;
+      --radius: 8px;
     }
 
     body {
@@ -32,127 +32,158 @@
       padding: 48px 16px;
     }
 
-    .container { width: 100%; max-width: 520px; }
+    .container { width: 100%; max-width: 500px; }
 
-    .logo {
+    .header {
       display: flex;
-      align-items: center;
-      gap: 10px;
-      margin-bottom: 8px;
+      align-items: baseline;
+      justify-content: space-between;
+      margin-bottom: 10px;
     }
 
     .logo-icon {
-      width: 36px; height: 36px;
+      display: inline-block;
+      width: 10px; height: 10px;
       background: var(--accent);
-      border-radius: 8px;
-      display: flex; align-items: center; justify-content: center;
-      font-size: 18px;
+      border-radius: 2px;
+      margin-right: 7px;
+      vertical-align: middle;
+      position: relative;
+      top: -1px;
     }
 
-    h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.3px; }
+    h1 { font-size: 20px; font-weight: 700; display: inline; }
 
-    .tagline { color: var(--muted); font-size: 15px; margin-bottom: 36px; }
+    .tagline {
+      font-size: 15px;
+      color: var(--muted);
+      margin-bottom: 10px;
+      line-height: 1.5;
+    }
+
+    .description {
+      font-size: 14px;
+      color: var(--muted);
+      margin-bottom: 32px;
+      line-height: 1.65;
+    }
 
     .card {
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      padding: 28px;
-      margin-bottom: 16px;
+      padding: 24px;
+      margin-bottom: 10px;
     }
 
     .card-title {
-      font-size: 13px; font-weight: 600;
-      text-transform: uppercase; letter-spacing: 0.06em;
-      color: var(--muted); margin-bottom: 16px;
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text);
+      margin-bottom: 6px;
+    }
+
+    .card-sub {
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 18px;
+      line-height: 1.5;
     }
 
     button {
-      cursor: pointer; border: none;
-      border-radius: 8px; font-size: 15px; font-weight: 600;
-      padding: 12px 22px;
+      cursor: pointer;
+      border: none;
+      border-radius: 6px;
+      font-size: 14px;
+      font-weight: 600;
+      padding: 10px 18px;
       transition: background 0.15s, transform 0.1s;
     }
     button:active { transform: scale(0.98); }
-    button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
 
     .btn-primary { background: var(--accent); color: #fff; width: 100%; }
     .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
 
     .btn-secondary {
-      background: var(--border); color: var(--text);
-      width: 100%; margin-top: 10px;
+      background: var(--border);
+      color: var(--text);
+      width: 100%;
+      margin-top: 8px;
     }
-    .btn-secondary:hover:not(:disabled) { background: #3a3f5c; }
+    .btn-secondary:hover:not(:disabled) { background: #d5d2cb; }
 
     .status {
-      display: flex; align-items: center; gap: 8px;
-      font-size: 13px; margin-top: 14px; min-height: 20px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      margin-top: 12px;
+      min-height: 20px;
     }
     .status.error { color: var(--error); }
     .status.success { color: var(--success); }
     .status.loading { color: var(--muted); }
 
     .spinner {
-      width: 14px; height: 14px;
+      width: 13px; height: 13px;
       border: 2px solid var(--border);
       border-top-color: var(--muted);
       border-radius: 50%;
       animation: spin 0.7s linear infinite;
+      flex-shrink: 0;
     }
     @keyframes spin { to { transform: rotate(360deg); } }
 
     .input-field {
       width: 100%;
-      background: var(--code-bg);
+      background: var(--input-bg);
       border: 1px solid var(--border);
-      border-radius: 7px;
-      padding: 10px 14px;
+      border-radius: 6px;
+      padding: 10px 13px;
       font-size: 14px;
       color: var(--text);
       outline: none;
       margin-bottom: 12px;
     }
     .input-field:focus { border-color: var(--accent); }
-    .input-field::placeholder { color: var(--muted); }
+    .input-field::placeholder { color: var(--muted); opacity: 0.75; }
 
-    .input-label { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+    .input-label { font-size: 13px; color: var(--muted); margin-bottom: 5px; }
+
+    .steps { display: flex; flex-direction: column; gap: 10px; margin-bottom: 20px; }
+    .step { display: flex; gap: 11px; align-items: flex-start; }
+    .step-num {
+      width: 20px; height: 20px; min-width: 20px;
+      border-radius: 50%;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 11px; font-weight: 600;
+      display: flex; align-items: center; justify-content: center;
+      margin-top: 2px;
+    }
+    .step-text { font-size: 14px; color: var(--muted); line-height: 1.5; }
 
     /* Registered state */
     #state-registered { display: none; }
-    .welcome-name {
-      font-size: 22px; font-weight: 700;
-      margin-bottom: 6px;
-    }
-    .welcome-sub { color: var(--muted); font-size: 14px; margin-bottom: 24px; }
-
+    .welcome-name { font-size: 20px; font-weight: 700; margin-bottom: 5px; }
+    .welcome-sub { color: var(--muted); font-size: 14px; margin-bottom: 22px; }
     .countdown-text { font-size: 12px; color: var(--muted); margin-top: 8px; text-align: center; }
 
     /* Loading state */
-    #state-loading { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 14px; padding: 12px 0; }
+    #state-loading {
+      display: flex; align-items: center; gap: 10px;
+      color: var(--muted); font-size: 14px; padding: 12px 0;
+    }
 
     /* Unregistered cards hidden initially */
     #state-unregistered { display: none; }
 
-    /* Steps */
-    .steps { display: flex; flex-direction: column; gap: 12px; margin-bottom: 24px; }
-    .step { display: flex; gap: 12px; align-items: flex-start; }
-    .step-num {
-      width: 22px; height: 22px; min-width: 22px;
-      border-radius: 50%; background: var(--border);
-      color: var(--muted); font-size: 12px; font-weight: 600;
-      display: flex; align-items: center; justify-content: center;
-      margin-top: 1px;
-    }
-    .step-text { font-size: 14px; color: var(--muted); line-height: 1.5; }
-
-    .divider { border: none; border-top: 1px solid var(--border); margin: 4px 0 20px; }
-
     .ios-notice {
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      padding: 14px 16px;
-      margin-bottom: 20px;
+      padding: 13px 15px;
+      margin-bottom: 14px;
       font-size: 13px;
       color: var(--muted);
       line-height: 1.6;
@@ -160,25 +191,28 @@
       gap: 10px;
       align-items: flex-start;
     }
-    .ios-notice .ios-icon { font-size: 18px; flex-shrink: 0; margin-top: 1px; }
+    .ios-notice .ios-icon { font-size: 15px; flex-shrink: 0; margin-top: 1px; }
     .ios-notice strong { color: var(--text); }
 
     .ios-notice.ios-active {
-      background: #1c1500;
-      border-color: #7c5c00;
-      color: #d4a800;
+      background: #fefce8;
+      border-color: #ca8a04;
+      color: #854d0e;
     }
-    .ios-notice.ios-active strong { color: #f5c800; }
+    .ios-notice.ios-active strong { color: #713f12; }
   </style>
 </head>
 <body>
   <div class="container">
-    <div class="logo" style="justify-content:space-between;width:100%">
-      <h1>push8030</h1>
-      <a href="/docs" style="font-size:13px;color:var(--muted);text-decoration:none;align-self:center;" onmouseover="this.style.color='var(--accent)'" onmouseout="this.style.color='var(--muted)'">Docs</a>
+    <div class="header">
+      <div>
+        <span class="logo-icon"></span><h1>push8030</h1>
+      </div>
+      <a href="/docs" style="font-size:13px;color:var(--muted);text-decoration:none;" onmouseover="this.style.color='var(--accent)'" onmouseout="this.style.color='var(--muted)'">Docs</a>
     </div>
-    <p class="tagline">RFC 8030 is a great standard but mostly used for re-engagement spam. This makes it easy to use for anyone</p>
-    <p style="font-size:14px;color:var(--muted);margin-bottom:28px;line-height:1.6;">Register one or more browsers, create a send endpoint, then POST to it from any script or webhook, or share a web form URL for humans to use. Notifications arrive even when the page is closed.</p>
+
+    <p class="tagline">Group notifications via a shareable link — no app, no account needed for subscribers.</p>
+    <p class="description">Create your profile and share a signup form with whoever you want to reach. When someone opens the link, they can subscribe in one click. Post an update from your profile and everyone on the list gets a push notification, even if their browser is closed.</p>
 
     <!-- Checking state -->
     <div id="state-loading">
@@ -199,6 +233,7 @@
 
     <!-- Not registered state -->
     <div id="state-unregistered">
+
       <!-- iOS home screen notice -->
       <div class="ios-notice" id="ios-notice">
         <span class="ios-icon">&#xf8ff;</span>
@@ -207,38 +242,40 @@
 
       <!-- Register card -->
       <div class="card">
-        <div class="card-title">Register this browser</div>
+        <div class="card-title">Set up your profile</div>
+        <div class="card-sub">Create a profile to get your shareable notification form.</div>
         <div class="steps">
           <div class="step">
             <div class="step-num">1</div>
-            <div class="step-text">Choose a username for your profile.</div>
+            <div class="step-text">Pick a username — this becomes your profile URL.</div>
           </div>
           <div class="step">
             <div class="step-num">2</div>
-            <div class="step-text">Allow notifications when prompted.</div>
+            <div class="step-text">Allow notifications when your browser asks.</div>
           </div>
           <div class="step">
             <div class="step-num">3</div>
-            <div class="step-text">Get a personal API endpoint to send notifications from anywhere.</div>
+            <div class="step-text">Share your form link. Subscribers join with one click, no account needed.</div>
           </div>
         </div>
         <div class="input-label">Username</div>
         <input class="input-field" id="username-input" type="text" placeholder="e.g. alice" autocomplete="off" spellcheck="false">
-        <button class="btn-primary" id="btn-register">Register this browser</button>
+        <button class="btn-primary" id="btn-register">Get started</button>
         <div class="status" id="register-status"></div>
       </div>
 
       <!-- Join card -->
       <div class="card">
-        <div class="card-title">Join existing profile</div>
-        <p style="font-size:14px;color:var(--muted);margin-bottom:16px;">
-          Already have a profile on another device? Generate a link code there and enter it below.
+        <div class="card-title">Add another device</div>
+        <p style="font-size:14px;color:var(--muted);margin-bottom:16px;line-height:1.55;">
+          Already have a profile? Generate a link code on your profile page and enter it here to receive notifications on this device too.
         </p>
         <div class="input-label">6-digit link code</div>
         <input class="input-field" id="join-code-input" type="text" placeholder="000000" maxlength="6" autocomplete="off" inputmode="numeric">
-        <button class="btn-primary" id="btn-join">Join with code</button>
+        <button class="btn-primary" id="btn-join">Add this browser</button>
         <div class="status" id="join-status"></div>
       </div>
+
     </div>
   </div>
 
