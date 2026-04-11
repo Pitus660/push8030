@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>{{ .Username }} — WebNotify</title>
+  <title>{{ .Username }} — push8030</title>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -290,7 +290,7 @@
 <body data-username="{{ .Username }}" data-guest-signups-enabled="{{ .GuestSignupsEnabled }}">
   <div class="container">
     <header class="site-header">
-      <a href="/" class="logo-link">WebNotify</a>
+      <a href="/" class="logo-link">push8030</a>
       <span class="header-sep">/</span>
       <span class="profile-name">{{ .Username }}</span>
       <div style="flex:1"></div>
@@ -346,6 +346,7 @@
               <div class="toggle-track"><div class="toggle-thumb"></div></div>
               <span style="font-size: 12px; color: var(--muted); white-space: nowrap;">Guest signups</span>
             </label>
+            <button class="btn-ghost btn-sm" id="btn-download-vapid" title="Download VAPID key pair">Download VAPID keys</button>
             <button class="btn-ghost btn-sm" id="btn-refresh-browsers" title="Refresh browser list">&#8635;</button>
             <button class="btn-accent btn-sm" id="btn-link-browser">Link new browser</button>
           </div>
@@ -355,7 +356,7 @@
           <div class="link-code-label">Share this code with your other browser</div>
           <div class="link-code-display" id="link-code-value"></div>
           <div class="link-code-timer">Expires in <span id="link-code-countdown">5:00</span></div>
-          <div class="link-code-hint">Go to WebNotify on another browser and click "Join existing profile"</div>
+          <div class="link-code-hint">Go to push8030 on another browser and click "Join existing profile"</div>
         </div>
 
         <button class="btn-danger btn-sm" id="btn-prune-browsers" style="display:none; margin-bottom:10px;">Prune dead browsers</button>
@@ -535,6 +536,38 @@
       }
     }
 
+    // --- Download helpers ---
+
+    function downloadJSON(obj, filename) {
+      const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    }
+
+    let vapidKeysCache = null;
+    async function getVapidKeys() {
+      if (vapidKeysCache) return vapidKeysCache;
+      const res = await fetch(`/api/profile/${username}/vapid-keys`, { headers: apiHeaders(false) });
+      if (!res.ok) throw new Error('Could not load VAPID keys');
+      vapidKeysCache = await res.json();
+      return vapidKeysCache;
+    }
+
+    document.getElementById('btn-download-vapid').addEventListener('click', async function() {
+      this.disabled = true;
+      try {
+        const keys = await getVapidKeys();
+        downloadJSON({ public_key: keys.public_key, private_key: keys.private_key }, `vapid-keys-${username}.json`);
+      } catch (e) {
+        alert('Failed to download VAPID keys: ' + e.message);
+      } finally {
+        this.disabled = false;
+      }
+    });
+
     // --- Browsers ---
 
     async function loadBrowsers() {
@@ -623,6 +656,28 @@
 
       const actions = document.createElement('div');
       actions.className = 'item-actions';
+
+      if (b.sub && !b.is_guest) {
+        const dlBtn = document.createElement('button');
+        dlBtn.className = 'btn-ghost btn-sm';
+        dlBtn.textContent = 'Download';
+        dlBtn.title = 'Download subscription + VAPID keys for offline push';
+        dlBtn.addEventListener('click', async () => {
+          dlBtn.disabled = true;
+          try {
+            const keys = await getVapidKeys();
+            const slug = (b.label || b.token).replace(/[^a-z0-9]/gi, '-').toLowerCase();
+            downloadJSON({
+              vapid_public_key: keys.public_key,
+              vapid_private_key: keys.private_key,
+              subscription: b.sub,
+            }, `push-${slug}.json`);
+          } finally {
+            dlBtn.disabled = false;
+          }
+        });
+        actions.appendChild(dlBtn);
+      }
 
       const delBtn = document.createElement('button');
       delBtn.className = 'btn-danger btn-sm';

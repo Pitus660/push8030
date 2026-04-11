@@ -233,15 +233,16 @@ type pairCodeRecord struct {
 // --- API response types ---
 
 type browserInfo struct {
-	Token          string     `json:"token"`
-	Label          string     `json:"label"`
-	CreatedAt      time.Time  `json:"created_at"`
-	IsCurrent      bool       `json:"is_current"`
-	IsGuest        bool       `json:"is_guest,omitempty"`
-	LastPushStatus int        `json:"last_push_status"`
-	LastPushAt     *time.Time `json:"last_push_at,omitempty"`
-	PushCount      int64      `json:"push_count"`
-	PushCountHour  int64      `json:"push_count_hour"`
+	Token          string               `json:"token"`
+	Label          string               `json:"label"`
+	CreatedAt      time.Time            `json:"created_at"`
+	IsCurrent      bool                 `json:"is_current"`
+	IsGuest        bool                 `json:"is_guest,omitempty"`
+	LastPushStatus int                  `json:"last_push_status"`
+	LastPushAt     *time.Time           `json:"last_push_at,omitempty"`
+	PushCount      int64                `json:"push_count"`
+	PushCountHour  int64                `json:"push_count_hour"`
+	Sub            *webpush.Subscription `json:"sub,omitempty"`
 }
 
 type sendResult struct {
@@ -339,6 +340,7 @@ func newMux() *http.ServeMux {
 	mux.HandleFunc("POST /api/form/{username}/{formToken}/send", handleFormSend)
 
 	mux.HandleFunc("GET /api/profile/{username}/vapid-public-key", handleProfileVapidKey)
+	mux.HandleFunc("GET /api/profile/{username}/vapid-keys", handleProfileVapidKeys)
 	mux.HandleFunc("POST /api/profile/{username}/complete-setup", handleCompleteSetup)
 
 	mux.HandleFunc("POST /api/profile/{username}/subscribe", handleGuestSubscribe)
@@ -448,6 +450,23 @@ func handleProfileVapidKey(w http.ResponseWriter, r *http.Request) {
 	})
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"publicKey": pubKey})
+}
+
+func handleProfileVapidKeys(w http.ResponseWriter, r *http.Request) {
+	username := r.PathValue("username")
+	if authBrowser(w, r, username) == "" {
+		return
+	}
+	var pub, priv string
+	db.View(func(tx *bolt.Tx) error {
+		pub, priv = profileVapidKeys(tx, username)
+		return nil
+	})
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{
+		"public_key":  pub,
+		"private_key": priv,
+	})
 }
 
 func handleJoinKey(w http.ResponseWriter, r *http.Request) {
@@ -901,7 +920,7 @@ func handleListBrowsers(w http.ResponseWriter, r *http.Request) {
 				return nil
 			}
 			token := string(k)
-			browsers = append(browsers, browserInfo{
+			info := browserInfo{
 				Token:          token,
 				Label:          sub.Label,
 				CreatedAt:      sub.CreatedAt,
@@ -911,7 +930,12 @@ func handleListBrowsers(w http.ResponseWriter, r *http.Request) {
 				LastPushAt:     sub.LastPushAt,
 				PushCount:      sub.PushCount,
 				PushCountHour:  countRecentEvents(evb, token, time.Hour),
-			})
+			}
+			if !sub.IsGuest {
+				subCopy := sub.Sub
+				info.Sub = &subCopy
+			}
+			browsers = append(browsers, info)
 			return nil
 		})
 	})

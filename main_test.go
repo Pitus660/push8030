@@ -379,6 +379,40 @@ func TestHandleCompleteSetup_MissingFields(t *testing.T) {
 	assertStatus(t, serve(handleCompleteSetup, r3), 400)
 }
 
+func TestHandleRegister_EachProfileGetsUniqueVAPIDKeys(t *testing.T) {
+	defer setupTestDB(t)()
+
+	r1 := postJSON(t, "/api/register", map[string]string{"username": "alice"})
+	rr1 := serve(handleRegister, r1)
+	assertStatus(t, rr1, 201)
+	var resp1 map[string]string
+	decodeJSON(t, rr1, &resp1)
+
+	r2 := postJSON(t, "/api/register", map[string]string{"username": "bob"})
+	rr2 := serve(handleRegister, r2)
+	assertStatus(t, rr2, 201)
+	var resp2 map[string]string
+	decodeJSON(t, rr2, &resp2)
+
+	if resp1["publicKey"] == resp2["publicKey"] {
+		t.Error("alice and bob should have different VAPID public keys")
+	}
+
+	// Verify DB records also differ
+	var aliceKey, bobKey string
+	db.View(func(tx *bolt.Tx) error {
+		var h homeRecord
+		json.Unmarshal(tx.Bucket(bucketHomes).Get([]byte("alice")), &h)
+		aliceKey = h.VAPIDPublicKey
+		json.Unmarshal(tx.Bucket(bucketHomes).Get([]byte("bob")), &h)
+		bobKey = h.VAPIDPublicKey
+		return nil
+	})
+	if aliceKey == bobKey {
+		t.Error("stored VAPID public keys should differ between profiles")
+	}
+}
+
 // ---- handleProfileVapidKey ----
 
 func TestHandleProfileVapidKey_WithPerProfileKey(t *testing.T) {
@@ -987,6 +1021,79 @@ func TestEndpointCRUD(t *testing.T) {
 }
 
 // ---- handleSend ----
+
+func TestHandleSend_UsesPerProfileVAPIDKey(t *testing.T) {
+	defer setupTestDB(t)()
+
+	// Register via the real two-step flow so alice gets per-profile VAPID keys.
+	r1 := postJSON(t, "/api/register", map[string]string{"username": "alice"})
+	rr1 := serve(handleRegister, r1)
+	assertStatus(t, rr1, 201)
+	var claimResp map[string]string
+	decodeJSON(t, rr1, &claimResp)
+
+	r2 := postJSON(t, "/", map[string]interface{}{
+		"subscription": map[string]string{"endpoint": "https://push.test/alice/ep1"},
+		"setupToken":   claimResp["setupToken"],
+	})
+	withPathValue(r2, "username", "alice")
+	assertStatus(t, serve(handleCompleteSetup, r2), 200)
+
+	// Look up the subToken via the endpoint index.
+	var subToken string
+	db.View(func(tx *bolt.Tx) error {
+		tok := tx.Bucket(bucketEndpIdx).Get([]byte("https://push.test/alice/ep1"))
+		subToken = string(tok)
+		return nil
+	})
+
+	endpToken := fixtureEndpoint(t, "alice", subToken)
+
+	mock, restore := installMockSend(t, 201)
+	defer restore()
+
+	r := postJSON(t, "/api/send/"+endpToken, map[string]string{"msg": "hi"})
+	withPathValue(r, "endpointToken", endpToken)
+	assertStatus(t, serve(handleSend, r), 200)
+
+	mock.mu.Lock()
+	calls := mock.calls
+	mock.mu.Unlock()
+	if len(calls) != 1 {
+		t.Fatalf("expected 1 send call, got %d", len(calls))
+	}
+	if calls[0].Opts.VAPIDPublicKey != claimResp["publicKey"] {
+		t.Errorf("send used VAPID key %q, want profile key %q", calls[0].Opts.VAPIDPublicKey, claimResp["publicKey"])
+	}
+	if calls[0].Opts.VAPIDPublicKey == vapidPub {
+		t.Error("send should not use global VAPID key for a profile with per-profile keys")
+	}
+}
+
+func TestHandleSend_FallsBackToGlobalVAPIDKeyForLegacyProfile(t *testing.T) {
+	defer setupTestDB(t)()
+
+	// fixtureRegistered creates a profile without per-profile VAPID keys.
+	subToken, _ := fixtureRegistered(t, "alice")
+	endpToken := fixtureEndpoint(t, "alice", subToken)
+
+	mock, restore := installMockSend(t, 201)
+	defer restore()
+
+	r := postJSON(t, "/api/send/"+endpToken, map[string]string{"msg": "hi"})
+	withPathValue(r, "endpointToken", endpToken)
+	assertStatus(t, serve(handleSend, r), 200)
+
+	mock.mu.Lock()
+	calls := mock.calls
+	mock.mu.Unlock()
+	if len(calls) != 1 {
+		t.Fatalf("expected 1 send call, got %d", len(calls))
+	}
+	if calls[0].Opts.VAPIDPublicKey != vapidPub {
+		t.Errorf("legacy profile should use global VAPID key, got %q", calls[0].Opts.VAPIDPublicKey)
+	}
+}
 
 func TestHandleSend_JSON_Success(t *testing.T) {
 	defer setupTestDB(t)()

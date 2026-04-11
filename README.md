@@ -34,12 +34,12 @@ All state is in a single BoltDB file (`webnotify.db`). Ten buckets:
 
 | Bucket | Key | Value |
 |--------|-----|-------|
-| `homes` | username | `homeRecord` — profile creation time, guest signups flag |
-| `subs` | browser token (hex) | `subRecord` — Web Push subscription, label, guest flag, last push status/time, push count |
+| `homes` | username | `homeRecord` — profile creation time, guest signups flag, per-profile VAPID key pair |
+| `subs` | browser token (hex) | `subRecord` — Web Push subscription (endpoint + auth/p256dh keys), label, guest flag, last push status/time, push count |
 | `endpoints_index` | push endpoint URL | browser token (dedup guard) |
 | `send_endpoints` | send token (hex) | `sendEndpRecord` — name, username, browser token list, `EndpointConfig`, form token, send/form counts |
 | `paircodes` | 6-digit code | `pairCodeRecord` — username + expiry (5 min TTL) |
-| `vapid` | `"private"` / `"public"` | VAPID key pair (generated once on first run) |
+| `vapid` | `"private"` / `"public"` | Global VAPID key pair (generated once on first run; used as fallback for profiles without their own keys) |
 | `form_tokens` | `username/formToken` | send endpoint token — maps form slugs to their send endpoint |
 | `endp_events` | token + timestamp | empty — timestamped invocation log for per-hour endpoint counts |
 | `browser_events` | token + timestamp | empty — timestamped push log for per-hour browser counts |
@@ -66,7 +66,9 @@ GET  /                                                         landing page
 GET  /{username}                                               profile page
 GET  /{username}/{formToken}                                   web form page
 GET  /sw.js                                                    service worker
-GET  /api/vapid-public-key                                     VAPID public key
+GET  /api/vapid-public-key                                     global VAPID public key
+GET  /api/profile/{username}/vapid-public-key                  per-profile VAPID public key (used when subscribing)
+GET  /api/profile/{username}/vapid-keys                        per-profile VAPID key pair — public + private (owner auth required)
 
 POST /api/check-browser                                        check if browser is registered
 POST /api/register                                             register new profile + browser
@@ -116,6 +118,33 @@ The profile owner can disable guest signups via the settings API.
 ### Web forms
 
 Each send endpoint can optionally expose a web form at `/{username}/{formToken}`. When enabled, anyone with the URL can submit a notification via their browser. The form slug defaults to a random hex token and can be customised. Auth credentials are never sent to the form page.
+
+## Per-Profile VAPID Keys
+
+Each profile gets its own VAPID key pair, generated at registration time and stored in the profile's `homeRecord`. This isolates push abuse by user — a compromised or revoked profile's key pair has no effect on any other profile. The global key pair (stored in the `vapid` bucket) is kept only as a fallback for profiles that pre-date per-profile key generation.
+
+### Exporting for offline use
+
+The profile page provides two download actions, both accessible only to authenticated profile owners:
+
+- **Download VAPID keys** — downloads `vapid-keys-{username}.json` containing the profile's `public_key` and `private_key`.
+- **Download** (per-browser row) — downloads `push-{label}.json` containing everything needed to send a push notification to that browser from any machine without access to this server:
+
+```json
+{
+  "vapid_public_key": "...",
+  "vapid_private_key": "...",
+  "subscription": {
+    "endpoint": "https://fcm.googleapis.com/...",
+    "keys": {
+      "auth": "...",
+      "p256dh": "..."
+    }
+  }
+}
+```
+
+This bundle can be used directly with any Web Push library (e.g. `webpush-go`, `web-push` for Node) to deliver notifications offline — without routing through this server.
 
 ## Running
 
