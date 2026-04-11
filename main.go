@@ -221,6 +221,7 @@ type sendEndpRecord struct {
 	CreatedAt     time.Time      `json:"created_at"`
 	Config        EndpointConfig `json:"config"`
 	FormToken     string         `json:"form_token,omitempty"` // empty = form disabled
+	FormOnly      bool           `json:"form_only,omitempty"`  // true = standalone form, no webhook URL
 	SendCount     int64          `json:"send_count,omitempty"`
 	FormCount     int64          `json:"form_count,omitempty"`
 }
@@ -255,8 +256,9 @@ type sendResult struct {
 type endpointInfo struct {
 	Token         string         `json:"token"`
 	Name          string         `json:"name"`
-	URL           string         `json:"url"`
+	URL           string         `json:"url,omitempty"`
 	FormURL       string         `json:"form_url,omitempty"`
+	FormOnly      bool           `json:"form_only,omitempty"`
 	BrowserTokens []string       `json:"browser_tokens"`
 	CreatedAt     time.Time      `json:"created_at"`
 	Config        EndpointConfig `json:"config"`
@@ -356,11 +358,10 @@ func newMux() *http.ServeMux {
 	mux.HandleFunc("DELETE /api/profile/{username}/browsers", handlePruneBrowsers)
 	mux.HandleFunc("GET /api/profile/{username}/endpoints", handleListEndpoints)
 	mux.HandleFunc("POST /api/profile/{username}/endpoints", handleCreateEndpoint)
+	mux.HandleFunc("POST /api/profile/{username}/forms", handleCreateForm)
 	mux.HandleFunc("PATCH /api/profile/{username}/endpoints/{endpointToken}", handleUpdateEndpoint)
 	mux.HandleFunc("PUT /api/profile/{username}/endpoints/{endpointToken}/config", handleUpdateEndpointConfig)
-	mux.HandleFunc("POST /api/profile/{username}/endpoints/{endpointToken}/form", handleEnableForm)
 	mux.HandleFunc("PATCH /api/profile/{username}/endpoints/{endpointToken}/form", handleUpdateFormToken)
-	mux.HandleFunc("DELETE /api/profile/{username}/endpoints/{endpointToken}/form", handleDisableForm)
 	mux.HandleFunc("DELETE /api/profile/{username}/endpoints/{endpointToken}", handleDeleteEndpoint)
 
 	mux.HandleFunc("POST /api/send/{endpointToken}", handleSend)
@@ -1429,11 +1430,16 @@ func handleListEndpoints(w http.ResponseWriter, r *http.Request) {
 			if ep.FormToken != "" {
 				formURL = fmt.Sprintf("%s://%s/%s/%s", scheme(r), r.Host, ep.Username, ep.FormToken)
 			}
+			var webhookURL string
+			if !ep.FormOnly {
+				webhookURL = fmt.Sprintf("%s://%s/api/send/%s", scheme(r), r.Host, token)
+			}
 			endpoints = append(endpoints, endpointInfo{
 				Token:         token,
 				Name:          ep.Name,
-				URL:           fmt.Sprintf("%s://%s/api/send/%s", scheme(r), r.Host, token),
+				URL:           webhookURL,
 				FormURL:       formURL,
+				FormOnly:      ep.FormOnly,
 				BrowserTokens: browserTokens,
 				CreatedAt:     ep.CreatedAt,
 				Config:        ep.Config,
@@ -1527,6 +1533,94 @@ func handleCreateEndpoint(w http.ResponseWriter, r *http.Request) {
 		Config:        ep.Config,
 	})
 
+}
+
+func handleCreateForm(w http.ResponseWriter, r *http.Request) {
+	username := r.PathValue("username")
+	if authBrowser(w, r, username) == "" {
+		return
+	}
+
+	endpToken, err := generateToken()
+	if err != nil {
+		http.Error(w, "server error", 500)
+		return
+	}
+	formToken, err := generateToken()
+	if err != nil {
+		http.Error(w, "server error", 500)
+		return
+	}
+
+	// Default to all current browser tokens for this user
+	var browserTokens []string
+	db.View(func(tx *bolt.Tx) error {
+		return tx.Bucket(bucketSubs).ForEach(func(k, v []byte) error {
+			var sub subRecord
+			if err := json.Unmarshal(v, &sub); err != nil || sub.Username != username {
+				return nil
+			}
+			browserTokens = append(browserTokens, string(k))
+			return nil
+		})
+	})
+	if browserTokens == nil {
+		browserTokens = []string{}
+	}
+
+	now := time.Now()
+	ep := sendEndpRecord{
+		Name:          "New Form",
+		Username:      username,
+		BrowserTokens: browserTokens,
+		CreatedAt:     now,
+		FormOnly:      true,
+		FormToken:     formToken,
+		Config: EndpointConfig{
+			Msg: FieldConfig{Override: true, Value: "Hello World"},
+		},
+	}
+	epData, _ := json.Marshal(ep)
+
+	formURL := fmt.Sprintf("%s://%s/%s/%s", scheme(r), r.Host, username, formToken)
+
+	if err := db.Update(func(tx *bolt.Tx) error {
+		count := 0
+		tx.Bucket(bucketSendEndps).ForEach(func(_, v []byte) error { //nolint:errcheck
+			var rec sendEndpRecord
+			if json.Unmarshal(v, &rec) == nil && rec.Username == username {
+				count++
+			}
+			return nil
+		})
+		if count >= maxEndpointsPerProfile {
+			return fmt.Errorf("endpoint limit reached")
+		}
+		if err := tx.Bucket(bucketFormTokens).Put(formBucketKey(username, formToken), []byte(endpToken)); err != nil {
+			return err
+		}
+		return tx.Bucket(bucketSendEndps).Put([]byte(endpToken), epData)
+	}); err != nil {
+		switch err.Error() {
+		case "endpoint limit reached":
+			http.Error(w, fmt.Sprintf("endpoint limit reached: maximum %d endpoints per profile", maxEndpointsPerProfile), 409)
+		default:
+			http.Error(w, "server error", 500)
+		}
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	json.NewEncoder(w).Encode(endpointInfo{
+		Token:         endpToken,
+		Name:          ep.Name,
+		FormURL:       formURL,
+		FormOnly:      true,
+		BrowserTokens: ep.BrowserTokens,
+		CreatedAt:     ep.CreatedAt,
+		Config:        ep.Config,
+	})
 }
 
 func handleUpdateEndpoint(w http.ResponseWriter, r *http.Request) {
@@ -1726,63 +1820,6 @@ func handleUpdateEndpointConfig(w http.ResponseWriter, r *http.Request) {
 
 // --- Web form handlers ---
 
-func handleEnableForm(w http.ResponseWriter, r *http.Request) {
-	username := r.PathValue("username")
-	if authBrowser(w, r, username) == "" {
-		return
-	}
-	endpToken := r.PathValue("endpointToken")
-
-	formToken, err := generateToken()
-	if err != nil {
-		http.Error(w, "server error", 500)
-		return
-	}
-
-	var formURL string
-	err = db.Update(func(tx *bolt.Tx) error {
-		epData := tx.Bucket(bucketSendEndps).Get([]byte(endpToken))
-		if epData == nil {
-			return fmt.Errorf("not found")
-		}
-		var ep sendEndpRecord
-		if err := json.Unmarshal(epData, &ep); err != nil {
-			return err
-		}
-		if ep.Username != username {
-			return fmt.Errorf("forbidden")
-		}
-		// Remove old form token if present
-		if ep.FormToken != "" {
-			tx.Bucket(bucketFormTokens).Delete(formBucketKey(username, ep.FormToken))
-		}
-		ep.FormToken = formToken
-		if err := tx.Bucket(bucketFormTokens).Put(formBucketKey(username, formToken), []byte(endpToken)); err != nil {
-			return err
-		}
-		updated, _ := json.Marshal(ep)
-		if err := tx.Bucket(bucketSendEndps).Put([]byte(endpToken), updated); err != nil {
-			return err
-		}
-		formURL = fmt.Sprintf("%s://%s/%s/%s", scheme(r), r.Host, username, formToken)
-		return nil
-	})
-	if err != nil {
-		switch err.Error() {
-		case "not found":
-			http.Error(w, "endpoint not found", 404)
-		case "forbidden":
-			http.Error(w, "forbidden", 403)
-		default:
-			http.Error(w, "server error", 500)
-		}
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(201)
-	json.NewEncoder(w).Encode(map[string]string{"form_url": formURL})
-}
-
 func handleUpdateFormToken(w http.ResponseWriter, r *http.Request) {
 	username := r.PathValue("username")
 	if authBrowser(w, r, username) == "" {
@@ -1849,46 +1886,6 @@ func handleUpdateFormToken(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"form_url": formURL})
-}
-
-func handleDisableForm(w http.ResponseWriter, r *http.Request) {
-	username := r.PathValue("username")
-	if authBrowser(w, r, username) == "" {
-		return
-	}
-	endpToken := r.PathValue("endpointToken")
-
-	err := db.Update(func(tx *bolt.Tx) error {
-		epData := tx.Bucket(bucketSendEndps).Get([]byte(endpToken))
-		if epData == nil {
-			return fmt.Errorf("not found")
-		}
-		var ep sendEndpRecord
-		if err := json.Unmarshal(epData, &ep); err != nil {
-			return err
-		}
-		if ep.Username != username {
-			return fmt.Errorf("forbidden")
-		}
-		if ep.FormToken != "" {
-			tx.Bucket(bucketFormTokens).Delete(formBucketKey(username, ep.FormToken))
-			ep.FormToken = ""
-		}
-		updated, _ := json.Marshal(ep)
-		return tx.Bucket(bucketSendEndps).Put([]byte(endpToken), updated)
-	})
-	if err != nil {
-		switch err.Error() {
-		case "not found":
-			http.Error(w, "endpoint not found", 404)
-		case "forbidden":
-			http.Error(w, "forbidden", 403)
-		default:
-			http.Error(w, "server error", 500)
-		}
-		return
-	}
-	w.WriteHeader(204)
 }
 
 func handleFormPage(w http.ResponseWriter, r *http.Request) {

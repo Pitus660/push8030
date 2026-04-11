@@ -10,8 +10,8 @@ Designed to bridge tools like Grafana, Alertmanager, or custom shell scripts to 
 
 1. Visit the landing page, choose a username — this creates your profile.
 2. On `/{username}`, register the current browser (stores a Web Push subscription).
-3. Create a send endpoint — get back a URL like `/api/send/<token>`.
-4. POST to that URL from anywhere; all registered browsers receive the notification via Web Push.
+3. Create a **send endpoint** (get back a URL like `/api/send/<token>`) and/or a **web form** (get back a URL like `/{username}/<slug>`).
+4. POST to the endpoint URL from anywhere; fill in the form from any browser — all targeted browsers receive the notification via Web Push.
 5. The service worker (`sw.js`) receives the push event and calls `showNotification`.
 
 Browser registration uses a pairing-code flow so the same profile can be accessed from multiple browsers without a password. A profile and its username are freed when the last browser is removed.
@@ -37,7 +37,7 @@ All state is in a single BoltDB file (`webnotify.db`). Ten buckets:
 | `homes` | username | `homeRecord` — profile creation time, guest signups flag, per-profile VAPID key pair |
 | `subs` | browser token (hex) | `subRecord` — Web Push subscription (endpoint + auth/p256dh keys), label, guest flag, last push status/time, push count |
 | `endpoints_index` | push endpoint URL | browser token (dedup guard) |
-| `send_endpoints` | send token (hex) | `sendEndpRecord` — name, username, browser token list, `EndpointConfig`, form token, send/form counts |
+| `send_endpoints` | send token (hex) | `sendEndpRecord` — name, username, browser token list, `EndpointConfig`, form token, `form_only` flag, send/form counts |
 | `paircodes` | 6-digit code | `pairCodeRecord` — username + expiry (5 min TTL) |
 | `vapid` | `"private"` / `"public"` | Global VAPID key pair (generated once on first run; used as fallback for profiles without their own keys) |
 | `form_tokens` | `username/formToken` | send endpoint token — maps form slugs to their send endpoint |
@@ -87,14 +87,13 @@ PUT    /api/profile/{username}/settings                        update profile se
 POST   /api/profile/{username}/subscribe                       register a guest browser on this profile
 DELETE /api/profile/{username}/subscribe                       unregister a guest browser
 
-GET    /api/profile/{username}/endpoints                       list send endpoints
-POST   /api/profile/{username}/endpoints                       create endpoint
-PATCH  /api/profile/{username}/endpoints/{token}               rename / retarget endpoint
+GET    /api/profile/{username}/endpoints                       list send endpoints and web forms
+POST   /api/profile/{username}/endpoints                       create send endpoint
+POST   /api/profile/{username}/forms                           create standalone web form
+PATCH  /api/profile/{username}/endpoints/{token}               rename / retarget endpoint or form
 PUT    /api/profile/{username}/endpoints/{token}/config        update EndpointConfig
-POST   /api/profile/{username}/endpoints/{token}/form          enable web form (returns form URL)
 PATCH  /api/profile/{username}/endpoints/{token}/form          update form slug
-DELETE /api/profile/{username}/endpoints/{token}/form          disable web form
-DELETE /api/profile/{username}/endpoints/{token}               delete endpoint
+DELETE /api/profile/{username}/endpoints/{token}               delete endpoint or form
 
 GET  /api/form/{username}/{formToken}                          get public form config (no auth credentials)
 POST /api/form/{username}/{formToken}/send                     send notification via web form
@@ -117,7 +116,9 @@ The profile owner can disable guest signups via the settings API.
 
 ### Web forms
 
-Each send endpoint can optionally expose a web form at `/{username}/{formToken}`. When enabled, anyone with the URL can submit a notification via their browser. The form slug defaults to a random hex token and can be customised. Auth credentials are never sent to the form page.
+Web forms are first-class objects, created independently from send endpoints via `POST /api/profile/{username}/forms`. Each form gets its own URL at `/{username}/{formToken}` — anyone with the URL can submit a notification via their browser. The form slug defaults to a random hex token and can be customised. Auth credentials are never sent to the form page.
+
+Forms are stored in the same `send_endpoints` bucket as API endpoints and share the same per-profile limit. They are distinguished by `form_only: true` in their record — a flag that suppresses the webhook URL and hides request-format and authentication config (which only apply to webhook sends).
 
 ## Per-Profile VAPID Keys
 

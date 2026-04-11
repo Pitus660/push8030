@@ -388,6 +388,15 @@
         </div>
         <div id="endpoints-list"></div>
       </div>
+
+      <!-- Web Forms section -->
+      <div class="section">
+        <div class="section-header">
+          <div class="section-title">Web Forms</div>
+          <button class="btn-accent btn-sm" id="btn-add-form">Add form</button>
+        </div>
+        <div id="forms-list"></div>
+      </div>
     </div>
   </div>
 
@@ -928,18 +937,34 @@
       renderEndpoints(endpoints);
     }
 
-    function renderEndpoints(endpoints) {
-      const list = document.getElementById('endpoints-list');
-      list.innerHTML = '';
-      if (!endpoints.length) {
+    function renderEndpoints(all) {
+      const endps = all.filter(ep => !ep.form_only);
+      const forms = all.filter(ep => ep.form_only);
+
+      const epList = document.getElementById('endpoints-list');
+      epList.innerHTML = '';
+      if (!endps.length) {
         const empty = document.createElement('p');
         empty.className = 'empty-state';
         empty.textContent = 'No endpoints yet. Add one to get started.';
-        list.appendChild(empty);
-        return;
+        epList.appendChild(empty);
+      } else {
+        for (const ep of endps) {
+          epList.appendChild(makeEndpointItem(ep));
+        }
       }
-      for (const ep of endpoints) {
-        list.appendChild(makeEndpointItem(ep));
+
+      const fmList = document.getElementById('forms-list');
+      fmList.innerHTML = '';
+      if (!forms.length) {
+        const empty = document.createElement('p');
+        empty.className = 'empty-state';
+        empty.textContent = 'No forms yet. Add one to get started.';
+        fmList.appendChild(empty);
+      } else {
+        for (const fm of forms) {
+          fmList.appendChild(makeFormItem(fm));
+        }
       }
     }
 
@@ -1043,18 +1068,6 @@
       curlBlock.appendChild(curlCopy);
       extra.appendChild(curlBlock);
 
-      // Web Form
-      const formLabel = document.createElement('div');
-      formLabel.className = 'field-label';
-      formLabel.textContent = 'Web Form';
-      extra.appendChild(formLabel);
-
-      const formSection = document.createElement('div');
-      formSection.dataset.formSection = '1';
-      formSection.style.marginBottom = '14px';
-      renderFormSection(ep, formSection);
-      extra.appendChild(formSection);
-
       // Target browsers
       if (allBrowsers.length > 0) {
         const browsersLabel = document.createElement('div');
@@ -1081,6 +1094,94 @@
         extra.appendChild(checklist);
       }
 
+
+      item.appendChild(extra);
+      return item;
+    }
+
+    function makeFormItem(fm) {
+      const item = document.createElement('div');
+      item.className = 'list-item';
+      item.dataset.token = fm.token;
+
+      // Top row: name + actions
+      const topRow = document.createElement('div');
+      topRow.className = 'item-row';
+      topRow.style.marginBottom = '14px';
+
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'item-label';
+      nameSpan.style.fontSize = '16px';
+      nameSpan.style.fontWeight = '600';
+      nameSpan.textContent = fm.name;
+      nameSpan.title = 'Click to rename';
+      nameSpan.addEventListener('click', () => startEditEndpointName(nameSpan, fm.token));
+
+      const actions = document.createElement('div');
+      actions.className = 'item-actions';
+
+      const configBtn = document.createElement('button');
+      configBtn.className = 'btn-ghost btn-sm';
+      configBtn.textContent = 'Configure';
+      configBtn.addEventListener('click', () => toggleConfigPanel(fm, item, configBtn, { hideFormatAuth: true }));
+      actions.appendChild(configBtn);
+
+      const delBtn = document.createElement('button');
+      delBtn.className = 'btn-danger btn-sm';
+      delBtn.textContent = 'Delete';
+      delBtn.addEventListener('click', () => deleteEndpoint(fm.token));
+      actions.appendChild(delBtn);
+
+      topRow.appendChild(nameSpan);
+      topRow.appendChild(actions);
+      item.appendChild(topRow);
+
+      const createdMeta = document.createElement('div');
+      createdMeta.className = 'item-meta';
+      createdMeta.style.marginBottom = '14px';
+      createdMeta.textContent = 'Created ' + formatDate(fm.created_at);
+      item.appendChild(createdMeta);
+
+      const extra = document.createElement('div');
+      extra.className = 'endpoint-extra';
+
+      // Form URL (always present for form-only items)
+      const formLabel = document.createElement('div');
+      formLabel.className = 'field-label';
+      formLabel.textContent = 'Form URL';
+      extra.appendChild(formLabel);
+
+      const formSection = document.createElement('div');
+      formSection.dataset.formSection = '1';
+      formSection.style.marginBottom = '14px';
+      renderFormSection(fm, formSection);
+      extra.appendChild(formSection);
+
+      // Target browsers
+      if (allBrowsers.length > 0) {
+        const browsersLabel = document.createElement('div');
+        browsersLabel.className = 'field-label';
+        browsersLabel.textContent = 'Send to';
+        extra.appendChild(browsersLabel);
+
+        const checklist = document.createElement('div');
+        checklist.className = 'browsers-checklist';
+
+        for (const b of allBrowsers) {
+          const lbl = document.createElement('label');
+          lbl.className = 'browser-check-label';
+          const chk = document.createElement('input');
+          chk.type = 'checkbox';
+          chk.value = b.token;
+          chk.checked = fm.browser_tokens.includes(b.token);
+          chk.addEventListener('change', () => saveEndpointBrowsers(fm.token, checklist));
+          lbl.appendChild(chk);
+          const nameNode = document.createTextNode(b.label + (b.is_current ? ' (this browser)' : ''));
+          lbl.appendChild(nameNode);
+          checklist.appendChild(lbl);
+        }
+        extra.appendChild(checklist);
+      }
 
       item.appendChild(extra);
       return item;
@@ -1142,6 +1243,23 @@
       btn.disabled = true;
       try {
         const res = await fetch(`/api/profile/${username}/endpoints`, {
+          method: 'POST',
+          headers: apiHeaders(false),
+        });
+        if (!res.ok) throw new Error(await res.text());
+        await loadEndpoints();
+      } catch (err) {
+        alert('Error: ' + err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById('btn-add-form').addEventListener('click', async () => {
+      const btn = document.getElementById('btn-add-form');
+      btn.disabled = true;
+      try {
+        const res = await fetch(`/api/profile/${username}/forms`, {
           method: 'POST',
           headers: apiHeaders(false),
         });
@@ -1281,7 +1399,8 @@
       return lines.join(' \\\n');
     }
 
-    function makeConfigPanel(ep) {
+    function makeConfigPanel(ep, opts) {
+      opts = opts || {};
       const token = ep.token;
       const cfg = ep.config || {};
       const panel = document.createElement('div');
@@ -1384,6 +1503,7 @@
       }
       panel.appendChild(fieldsDiv);
 
+      if (!opts.hideFormatAuth) {
       // Section: Request Format
       const fmtTitle = document.createElement('div');
       fmtTitle.className = 'config-section-title';
@@ -1479,6 +1599,7 @@
       }
       panel.appendChild(authOptions);
       panel.appendChild(authDetail);
+      } // end if (!opts.hideFormatAuth)
 
       // Save button
       const saveRow = document.createElement('div');
@@ -1498,10 +1619,10 @@
       return panel;
     }
 
-    function toggleConfigPanel(ep, item, btn) {
+    function toggleConfigPanel(ep, item, btn, opts) {
       let panel = item.querySelector('.config-panel');
       if (!panel) {
-        panel = makeConfigPanel(ep);
+        panel = makeConfigPanel(ep, opts);
         item.appendChild(panel);
       }
       const isOpen = panel.classList.toggle('open');
@@ -1628,46 +1749,6 @@
         formMeta.textContent = fc + ' submissions' + (fch > 0 ? ' (' + fch + ' last hr)' : '');
         container.appendChild(formMeta);
 
-        const disableBtn = document.createElement('button');
-        disableBtn.className = 'btn-danger btn-sm';
-        disableBtn.textContent = 'Disable form';
-        disableBtn.addEventListener('click', async () => {
-          disableBtn.disabled = true;
-          try {
-            const res = await fetch(`/api/profile/${username}/endpoints/${ep.token}/form`, {
-              method: 'DELETE',
-              headers: apiHeaders(false),
-            });
-            if (!res.ok) throw new Error(await res.text());
-            ep.form_url = '';
-            renderFormSection(ep, container);
-          } catch (err) {
-            alert('Error: ' + err.message);
-            disableBtn.disabled = false;
-          }
-        });
-        container.appendChild(disableBtn);
-      } else {
-        const enableBtn = document.createElement('button');
-        enableBtn.className = 'btn-ghost btn-sm';
-        enableBtn.textContent = 'Enable web form';
-        enableBtn.addEventListener('click', async () => {
-          enableBtn.disabled = true;
-          try {
-            const res = await fetch(`/api/profile/${username}/endpoints/${ep.token}/form`, {
-              method: 'POST',
-              headers: apiHeaders(false),
-            });
-            if (!res.ok) throw new Error(await res.text());
-            const data = await res.json();
-            ep.form_url = data.form_url;
-            renderFormSection(ep, container);
-          } catch (err) {
-            alert('Error: ' + err.message);
-            enableBtn.disabled = false;
-          }
-        });
-        container.appendChild(enableBtn);
       }
     }
 

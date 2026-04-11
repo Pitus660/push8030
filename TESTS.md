@@ -19,7 +19,7 @@ go test -run TestHandleSend ./...
 go test -run TestEndpointCRUD/create ./...
 ```
 
-The suite currently contains 155 passing test cases across two files. No external services, mocks, or test databases need to be set up — everything runs in-process against a temporary BoltDB file that is created and torn down per test.
+The suite currently contains 173 passing test cases across two files. No external services, mocks, or test databases need to be set up — everything runs in-process against a temporary BoltDB file that is created and torn down per test.
 
 ## Test files
 
@@ -53,9 +53,10 @@ Tests for HTTP handlers and the event-tracking helpers. Each test that touches t
 
 **`mustInitTemplates`** parses `profile.html` and `form.html` from the embedded filesystem. Called by any test that exercises a page-rendering handler. Safe to call multiple times.
 
-**Fixtures** — two helpers insert pre-built records directly into BoltDB, bypassing HTTP, to minimise boilerplate:
+**Fixtures** — three helpers insert pre-built records directly into BoltDB, bypassing HTTP, to minimise boilerplate:
 - `fixtureRegistered(t, username)` — creates a home record and a browser subscription; returns `(subToken, pushEndpointURL)`
 - `fixtureEndpoint(t, username, subToken)` — creates a send endpoint targeting that browser; returns `endpointToken`
+- `fixtureForm(t, username, subToken)` — creates a form-only record with a pre-registered form token; returns `(endpointToken, formToken)`
 
 **`installMockSend`** — replaces the `sendNotification` package-level variable with a recorder that returns a configurable HTTP status code. The original function is restored via the returned cleanup. All push-dispatch tests use this to avoid real network calls.
 
@@ -136,6 +137,7 @@ Tests for HTTP handlers and the event-tracking helpers. Each test that touches t
 | `TestBrowserCap_GuestSubscribe` | Returns 409 with "browser limit" when a profile already has `maxBrowsersPerProfile` (30) browsers |
 | `TestBrowserCap_Join` | Returns 409 with "browser limit" when a join would exceed 30 browsers |
 | `TestEndpointCap` | Returns 409 with "endpoint limit" when a profile already has `maxEndpointsPerProfile` (5) endpoints |
+| `TestFormCap` | Returns 409 with "endpoint limit" when the shared cap is full (forms and endpoints share the same limit and bucket) |
 
 #### Profile settings
 
@@ -164,10 +166,15 @@ Tests for HTTP handlers and the event-tracking helpers. Each test that touches t
 
 | Test | Scenario |
 |------|----------|
-| `TestFormLifecycle` | Enable form → renders page → get config → update slug → old slug 404s → disable → new slug 404s |
+| `TestFormCRUD/create_via_API` | `handleCreateForm` returns 201 with `form_only: true`, a populated `form_url`, no webhook URL, and browser tokens defaulting to all current browsers |
+| `TestFormCRUD/appears_in_list_as_form_only` | List endpoint returns the form with `form_only: true` and no `url` |
+| `TestFormCRUD/form_page_renders` | Form page returns 200 for the auto-generated slug |
+| `TestFormCRUD/get_form_config` | `handleGetFormConfig` returns name and config (no auth credentials) |
+| `TestFormCRUD/update_form_slug` | PATCH updates the slug; response `form_url` ends with the new slug |
+| `TestFormCRUD/old_slug_404_after_rename` | Old token returns 404 from `handleFormPage` after a rename |
+| `TestFormCRUD/delete_form_record_removes_page` | `handleDeleteEndpoint` removes the form; its slug then returns 404 |
 | `TestHandleFormPage_NotFound` | Returns 404 for unknown form token |
 | `TestHandleUpdateFormToken_InvalidSlug` | Returns 400 for slug containing spaces |
-| `TestHandleUpdateFormToken_FormNotEnabled` | Returns 409 when form not yet enabled |
 
 #### Sending notifications (`handleSend`)
 
@@ -192,7 +199,7 @@ Tests for HTTP handlers and the event-tracking helpers. Each test that touches t
 
 | Test | Scenario |
 |------|----------|
-| `TestHandleFormSend_Success` | Resolves fields, dispatches push, increments `FormCount` and form event log |
+| `TestHandleFormSend_Success` | Creates a form via `fixtureForm`, resolves fields, dispatches push, increments `FormCount` and form event log |
 | `TestHandleFormSend_NotFound` | Returns 404 for unknown form token |
 
 #### Event helpers

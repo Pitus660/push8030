@@ -138,6 +138,40 @@ func fixtureEndpoint(t *testing.T, username, subToken string) string {
 	return tok
 }
 
+// fixtureForm inserts a form-only record directly into the DB and returns
+// (endpointToken, formToken). It mirrors what handleCreateForm does.
+func fixtureForm(t *testing.T, username, subToken string) (endpToken, formToken string) {
+	t.Helper()
+	var err error
+	endpToken, err = generateToken()
+	if err != nil {
+		t.Fatalf("generateToken: %v", err)
+	}
+	formToken, err = generateToken()
+	if err != nil {
+		t.Fatalf("generateToken: %v", err)
+	}
+	ep := sendEndpRecord{
+		Name:          "Test Form",
+		Username:      username,
+		BrowserTokens: []string{subToken},
+		CreatedAt:     time.Now(),
+		FormOnly:      true,
+		FormToken:     formToken,
+		Config:        EndpointConfig{Msg: FieldConfig{Override: true, Value: "Hello World"}},
+	}
+	epData, _ := json.Marshal(ep)
+	if err := db.Update(func(tx *bolt.Tx) error {
+		if err := tx.Bucket(bucketFormTokens).Put(formBucketKey(username, formToken), []byte(endpToken)); err != nil {
+			return err
+		}
+		return tx.Bucket(bucketSendEndps).Put([]byte(endpToken), epData)
+	}); err != nil {
+		t.Fatalf("fixtureForm: %v", err)
+	}
+	return endpToken, formToken
+}
+
 // ---- webpush mock ----
 
 type mockSendCall struct {
@@ -1990,89 +2024,122 @@ func TestEventHelpers(t *testing.T) {
 
 // ---- Web form: enable / update / disable ----
 
-func TestFormLifecycle(t *testing.T) {
+func TestFormCRUD(t *testing.T) {
 	defer setupTestDB(t)()
 	mustInitTemplates(t)
 	subToken, endpoint := fixtureRegistered(t, "alice")
-	endpToken := fixtureEndpoint(t, "alice", subToken)
 
-	// Enable form
-	r := httptest.NewRequest("POST", "/", nil)
-	withBrowserEndpoint(r, endpoint)
-	withPathValue(r, "username", "alice")
-	withPathValue(r, "endpointToken", endpToken)
-	rr := serve(handleEnableForm, r)
-	assertStatus(t, rr, 201)
+	var formEndpToken, formToken string
 
-	var formResp map[string]string
-	decodeJSON(t, rr, &formResp)
-	formURL := formResp["form_url"]
-	if formURL == "" {
-		t.Fatal("expected form_url in response")
-	}
+	t.Run("create via API", func(t *testing.T) {
+		r := httptest.NewRequest("POST", "/api/profile/alice/forms", nil)
+		withBrowserEndpoint(r, endpoint)
+		withPathValue(r, "username", "alice")
+		rr := serve(handleCreateForm, r)
+		assertStatus(t, rr, 201)
 
-	// The form token is the last path segment
-	parts := strings.Split(strings.TrimRight(formURL, "/"), "/")
-	formToken := parts[len(parts)-1]
-	if formToken == "" {
-		t.Fatalf("could not parse form token from %q", formURL)
-	}
+		var info endpointInfo
+		decodeJSON(t, rr, &info)
+		if info.Token == "" {
+			t.Fatal("expected token in response")
+		}
+		if info.Name != "New Form" {
+			t.Errorf("name = %q, want 'New Form'", info.Name)
+		}
+		if !info.FormOnly {
+			t.Error("expected form_only=true")
+		}
+		if info.FormURL == "" {
+			t.Error("expected form_url to be set on creation")
+		}
+		if info.URL != "" {
+			t.Errorf("expected no webhook URL for form-only record, got %q", info.URL)
+		}
+		if len(info.BrowserTokens) != 1 || info.BrowserTokens[0] != subToken {
+			t.Errorf("browser tokens = %v, want [%q]", info.BrowserTokens, subToken)
+		}
+		formEndpToken = info.Token
+		parts := strings.Split(strings.TrimRight(info.FormURL, "/"), "/")
+		formToken = parts[len(parts)-1]
+	})
 
-	// Form page should render
-	r2 := httptest.NewRequest("GET", "/alice/"+formToken, nil)
-	withPathValue(r2, "username", "alice")
-	withPathValue(r2, "formToken", formToken)
-	rr2 := serve(handleFormPage, r2)
-	assertStatus(t, rr2, 200)
+	t.Run("appears in list as form_only", func(t *testing.T) {
+		r := httptest.NewRequest("GET", "/api/profile/alice/endpoints", nil)
+		withBrowserEndpoint(r, endpoint)
+		withPathValue(r, "username", "alice")
+		rr := serve(handleListEndpoints, r)
+		assertStatus(t, rr, 200)
 
-	// GetFormConfig should return endpoint info (no auth credentials)
-	r3 := httptest.NewRequest("GET", "/api/form/alice/"+formToken, nil)
-	withPathValue(r3, "username", "alice")
-	withPathValue(r3, "formToken", formToken)
-	rr3 := serve(handleGetFormConfig, r3)
-	assertStatus(t, rr3, 200)
-	var cfg map[string]interface{}
-	decodeJSON(t, rr3, &cfg)
-	if cfg["name"] == nil {
-		t.Error("expected name in form config")
-	}
+		var eps []endpointInfo
+		decodeJSON(t, rr, &eps)
+		if len(eps) != 1 {
+			t.Fatalf("expected 1 item, got %d", len(eps))
+		}
+		if !eps[0].FormOnly {
+			t.Error("expected form_only=true in list")
+		}
+		if eps[0].URL != "" {
+			t.Errorf("expected no webhook URL in list, got %q", eps[0].URL)
+		}
+	})
 
-	// Update form token (custom slug)
-	r4 := postJSON(t, "/", map[string]string{"token": "my-hook"})
-	r4.Method = "PATCH"
-	withBrowserEndpoint(r4, endpoint)
-	withPathValue(r4, "username", "alice")
-	withPathValue(r4, "endpointToken", endpToken)
-	rr4 := serve(handleUpdateFormToken, r4)
-	assertStatus(t, rr4, 200)
+	t.Run("form page renders", func(t *testing.T) {
+		r := httptest.NewRequest("GET", "/alice/"+formToken, nil)
+		withPathValue(r, "username", "alice")
+		withPathValue(r, "formToken", formToken)
+		rr := serve(handleFormPage, r)
+		assertStatus(t, rr, 200)
+	})
 
-	var updateResp map[string]string
-	decodeJSON(t, rr4, &updateResp)
-	if !strings.HasSuffix(updateResp["form_url"], "/my-hook") {
-		t.Errorf("form_url = %q, expected to end with /my-hook", updateResp["form_url"])
-	}
+	t.Run("get form config", func(t *testing.T) {
+		r := httptest.NewRequest("GET", "/api/form/alice/"+formToken, nil)
+		withPathValue(r, "username", "alice")
+		withPathValue(r, "formToken", formToken)
+		rr := serve(handleGetFormConfig, r)
+		assertStatus(t, rr, 200)
+		var cfg map[string]interface{}
+		decodeJSON(t, rr, &cfg)
+		if cfg["name"] == nil {
+			t.Error("expected name in form config")
+		}
+	})
 
-	// Old token should 404
-	r5 := httptest.NewRequest("GET", "/alice/"+formToken, nil)
-	withPathValue(r5, "username", "alice")
-	withPathValue(r5, "formToken", formToken)
-	rr5 := serve(handleFormPage, r5)
-	assertStatus(t, rr5, 404)
+	t.Run("update form slug", func(t *testing.T) {
+		r := postJSON(t, "/", map[string]string{"token": "my-form"})
+		r.Method = "PATCH"
+		withBrowserEndpoint(r, endpoint)
+		withPathValue(r, "username", "alice")
+		withPathValue(r, "endpointToken", formEndpToken)
+		rr := serve(handleUpdateFormToken, r)
+		assertStatus(t, rr, 200)
 
-	// Disable form
-	r6 := httptest.NewRequest("DELETE", "/", nil)
-	withBrowserEndpoint(r6, endpoint)
-	withPathValue(r6, "username", "alice")
-	withPathValue(r6, "endpointToken", endpToken)
-	rr6 := serve(handleDisableForm, r6)
-	assertStatus(t, rr6, 204)
+		var updateResp map[string]string
+		decodeJSON(t, rr, &updateResp)
+		if !strings.HasSuffix(updateResp["form_url"], "/my-form") {
+			t.Errorf("form_url = %q, expected to end with /my-form", updateResp["form_url"])
+		}
+	})
 
-	// After disable, form page should 404
-	r7 := httptest.NewRequest("GET", "/alice/my-hook", nil)
-	withPathValue(r7, "username", "alice")
-	withPathValue(r7, "formToken", "my-hook")
-	rr7 := serve(handleFormPage, r7)
-	assertStatus(t, rr7, 404)
+	t.Run("old slug 404 after rename", func(t *testing.T) {
+		r := httptest.NewRequest("GET", "/alice/"+formToken, nil)
+		withPathValue(r, "username", "alice")
+		withPathValue(r, "formToken", formToken)
+		rr := serve(handleFormPage, r)
+		assertStatus(t, rr, 404)
+	})
+
+	t.Run("delete form record removes page", func(t *testing.T) {
+		r := httptest.NewRequest("DELETE", "/", nil)
+		withBrowserEndpoint(r, endpoint)
+		withPathValue(r, "username", "alice")
+		withPathValue(r, "endpointToken", formEndpToken)
+		assertStatus(t, serve(handleDeleteEndpoint, r), 204)
+
+		r2 := httptest.NewRequest("GET", "/alice/my-form", nil)
+		withPathValue(r2, "username", "alice")
+		withPathValue(r2, "formToken", "my-form")
+		assertStatus(t, serve(handleFormPage, r2), 404)
+	})
 }
 
 func TestHandleFormPage_NotFound(t *testing.T) {
@@ -2090,16 +2157,8 @@ func TestHandleFormPage_NotFound(t *testing.T) {
 func TestHandleUpdateFormToken_InvalidSlug(t *testing.T) {
 	defer setupTestDB(t)()
 	subToken, endpoint := fixtureRegistered(t, "alice")
-	endpToken := fixtureEndpoint(t, "alice", subToken)
+	endpToken, _ := fixtureForm(t, "alice", subToken)
 
-	// Enable form first
-	re := httptest.NewRequest("POST", "/", nil)
-	withBrowserEndpoint(re, endpoint)
-	withPathValue(re, "username", "alice")
-	withPathValue(re, "endpointToken", endpToken)
-	assertStatus(t, serve(handleEnableForm, re), 201)
-
-	// Try to set an invalid slug
 	r := postJSON(t, "/", map[string]string{"token": "has spaces"})
 	r.Method = "PATCH"
 	withBrowserEndpoint(r, endpoint)
@@ -2109,38 +2168,12 @@ func TestHandleUpdateFormToken_InvalidSlug(t *testing.T) {
 	assertStatus(t, rr, 400)
 }
 
-func TestHandleUpdateFormToken_FormNotEnabled(t *testing.T) {
-	defer setupTestDB(t)()
-	subToken, endpoint := fixtureRegistered(t, "alice")
-	endpToken := fixtureEndpoint(t, "alice", subToken)
-
-	r := postJSON(t, "/", map[string]string{"token": "my-hook"})
-	r.Method = "PATCH"
-	withBrowserEndpoint(r, endpoint)
-	withPathValue(r, "username", "alice")
-	withPathValue(r, "endpointToken", endpToken)
-	rr := serve(handleUpdateFormToken, r)
-	assertStatus(t, rr, 409)
-}
-
 // ---- handleFormSend ----
 
 func TestHandleFormSend_Success(t *testing.T) {
 	defer setupTestDB(t)()
-	subToken, endpoint := fixtureRegistered(t, "alice")
-	endpToken := fixtureEndpoint(t, "alice", subToken)
-
-	// Enable form
-	re := httptest.NewRequest("POST", "/", nil)
-	withBrowserEndpoint(re, endpoint)
-	withPathValue(re, "username", "alice")
-	withPathValue(re, "endpointToken", endpToken)
-	rr := serve(handleEnableForm, re)
-	assertStatus(t, rr, 201)
-	var formResp map[string]string
-	decodeJSON(t, rr, &formResp)
-	parts := strings.Split(strings.TrimRight(formResp["form_url"], "/"), "/")
-	formToken := parts[len(parts)-1]
+	subToken, _ := fixtureRegistered(t, "alice")
+	endpToken, formToken := fixtureForm(t, "alice", subToken)
 
 	mock, restore := installMockSend(t, 201)
 	defer restore()
@@ -2331,19 +2364,8 @@ func TestRateLimit_Send(t *testing.T) {
 
 func TestRateLimit_FormSend(t *testing.T) {
 	defer setupTestDB(t)()
-	subToken, endpoint := fixtureRegistered(t, "alice")
-	endpToken := fixtureEndpoint(t, "alice", subToken)
-
-	re := httptest.NewRequest("POST", "/", nil)
-	withBrowserEndpoint(re, endpoint)
-	withPathValue(re, "username", "alice")
-	withPathValue(re, "endpointToken", endpToken)
-	rr := serve(handleEnableForm, re)
-	assertStatus(t, rr, 201)
-	var formResp map[string]string
-	decodeJSON(t, rr, &formResp)
-	parts := strings.Split(strings.TrimRight(formResp["form_url"], "/"), "/")
-	formToken := parts[len(parts)-1]
+	subToken, _ := fixtureRegistered(t, "alice")
+	_, formToken := fixtureForm(t, "alice", subToken)
 
 	exhaustRL("form:"+testRemoteIP, limitsFormSend)
 
@@ -2435,6 +2457,25 @@ func TestEndpointCap(t *testing.T) {
 	withBrowserEndpoint(r, ownerEndpoint)
 	withPathValue(r, "username", "alice")
 	rr := serve(handleCreateEndpoint, r)
+	assertStatus(t, rr, 409)
+	if !strings.Contains(rr.Body.String(), "endpoint limit") {
+		t.Errorf("expected 'endpoint limit' in body, got: %s", rr.Body.String())
+	}
+}
+
+func TestFormCap(t *testing.T) {
+	defer setupTestDB(t)()
+	subToken, ownerEndpoint := fixtureRegistered(t, "alice")
+
+	// Fill the shared cap with regular endpoints (forms and endpoints share the limit)
+	for i := 0; i < maxEndpointsPerProfile; i++ {
+		fixtureEndpoint(t, "alice", subToken)
+	}
+
+	r := httptest.NewRequest("POST", "/api/profile/alice/forms", nil)
+	withBrowserEndpoint(r, ownerEndpoint)
+	withPathValue(r, "username", "alice")
+	rr := serve(handleCreateForm, r)
 	assertStatus(t, rr, 409)
 	if !strings.Contains(rr.Body.String(), "endpoint limit") {
 		t.Errorf("expected 'endpoint limit' in body, got: %s", rr.Body.String())
