@@ -211,8 +211,8 @@
       <a href="/docs" style="font-size:13px;color:var(--muted);text-decoration:none;" onmouseover="this.style.color='var(--accent)'" onmouseout="this.style.color='var(--muted)'">Docs</a>
     </div>
 
-    <p class="tagline">Group notifications via a shareable link — no app, no account needed for subscribers.</p>
-    <p class="description">Create your profile and share a signup form with whoever you want to reach. When someone opens the link, they can subscribe in one click. Post an update from your profile and everyone on the list gets a push notification, even if their browser is closed.</p>
+    <p class="tagline">Personal push notifications for scripts, webhooks, and forms — flexible by design.</p>
+    <p class="description">Register your browsers once, then trigger notifications however suits you: call a webhook URL from any script or monitoring tool, share a web form anyone can fill in, or download your VAPID keys to send directly from any machine without routing through this server. Subscribers join in one click — no account needed.</p>
 
     <!-- Checking state -->
     <div id="state-loading">
@@ -254,25 +254,13 @@
           </div>
           <div class="step">
             <div class="step-num">3</div>
-            <div class="step-text">Share your form link. Subscribers join with one click, no account needed.</div>
+            <div class="step-text">Send notifications via webhook API, web form, or downloaded VAPID keys — whichever fits your workflow.</div>
           </div>
         </div>
         <div class="input-label">Username</div>
         <input class="input-field" id="username-input" type="text" placeholder="e.g. alice" autocomplete="off" spellcheck="false">
         <button class="btn-primary" id="btn-register">Get started</button>
         <div class="status" id="register-status"></div>
-      </div>
-
-      <!-- Join card -->
-      <div class="card">
-        <div class="card-title">Add another device</div>
-        <p style="font-size:14px;color:var(--muted);margin-bottom:16px;line-height:1.55;">
-          Already have a profile? Generate a link code on your profile page and enter it here to receive notifications on this device too.
-        </p>
-        <div class="input-label">6-digit link code</div>
-        <input class="input-field" id="join-code-input" type="text" placeholder="000000" maxlength="6" autocomplete="off" inputmode="numeric">
-        <button class="btn-primary" id="btn-join">Add this browser</button>
-        <div class="status" id="join-status"></div>
       </div>
 
     </div>
@@ -412,44 +400,6 @@
       } catch (err) {
         setStatus(registerStatus, 'Error: ' + err.message, 'error');
         registerBtn.disabled = false;
-      }
-    });
-
-    // Join flow
-    const joinBtn = document.getElementById('btn-join');
-    const joinStatus = document.getElementById('join-status');
-
-    joinBtn.addEventListener('click', async () => {
-      const code = document.getElementById('join-code-input').value.trim();
-      if (!/^\d{6}$/.test(code)) {
-        setStatus(joinStatus, 'Enter a valid 6-digit code.', 'error');
-        return;
-      }
-
-      joinBtn.disabled = true;
-      try {
-        setStatus(joinStatus, 'Looking up code...', 'loading');
-        const keyRes = await fetch(`/api/join-key?code=${encodeURIComponent(code)}`);
-        if (!keyRes.ok) throw new Error(await keyRes.text());
-        const { publicKey } = await keyRes.json();
-
-        setStatus(joinStatus, 'Requesting permission...', 'loading');
-        const sub = await subscribeWithKey(publicKey);
-
-        setStatus(joinStatus, 'Joining...', 'loading');
-        const res = await fetch('/api/join', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ subscription: sub.toJSON(), code }),
-        });
-        if (!res.ok) throw new Error(await res.text());
-
-        const data = await res.json();
-        setStatus(joinStatus, '&#10003; Joined!', 'success');
-        setTimeout(() => { window.location.href = '/' + encodeURIComponent(data.username); }, 500);
-      } catch (err) {
-        setStatus(joinStatus, 'Error: ' + err.message, 'error');
-        joinBtn.disabled = false;
       }
     });
 
