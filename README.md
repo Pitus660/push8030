@@ -22,13 +22,20 @@ Usernames must be 2–32 characters (letters, digits, hyphens, underscores). A b
 
 | File | Role |
 |------|------|
-| `main.go` | Entire backend: HTTP handlers, BoltDB persistence, VAPID key management, Web Push dispatch |
+| `main.go` | Globals, bucket names, resource caps, `initDB`, `initTemplates`, `newMux`, `main`, and the four static handlers (`/`, `/docs`, `/sw.js`, `/api/vapid-public-key`) |
+| `types.go` | All data structs and type constants (`homeRecord`, `subRecord`, `EndpointConfig`, `browserInfo`, etc.) |
+| `ratelimit.go` | In-memory rate limiter and per-route limit configs |
+| `helpers.go` | Shared utilities: `clientIP`, `scheme`, token/code generation, `validUsername`, `labelFromUA`, `profileVapidKeys`, `applyConfigDefaults` |
+| `handlers_auth.go` | VAPID key endpoints, profile page, browser registration (`/api/register`, `/api/join`, etc.), `authBrowser`, pairing code |
+| `handlers_browsers.go` | Browser CRUD (list, rename, delete, prune), guest subscribe/unsubscribe, profile settings |
+| `handlers_endpoints.go` | Send endpoint and web form CRUD, endpoint config, form slug update |
+| `handlers_send.go` | `handleSend`, `handleFormSend`, form page/config, event helpers (`appendEvent`, `countRecentEvents`), field parsing and resolution |
 | `static/profile.html` | Single-page profile UI — browser list, endpoint list, config panel, curl example, test button. Rendered server-side as a Go template (injects `username`). All subsequent data loaded via fetch. |
 | `static/form.html` | Web form page — allows anyone with the form URL to send a notification via a browser form. Rendered server-side (injects `username` and `formToken`). |
 | `static/index.html` | Landing page — username entry / registration start |
 | `static/sw.js` | Service worker — handles `push` events and `notificationclick`. Uses `skipWaiting` + `clients.claim` for immediate activation. |
 
-## Data Model (`main.go`)
+## Data Model (`types.go`, `main.go`)
 
 All state is in a single BoltDB file (`webnotify.db`). Ten buckets:
 
