@@ -46,6 +46,7 @@ var (
 const (
 	maxBrowsersPerProfile  = 30
 	maxEndpointsPerProfile = 5
+	maxFormsPerProfile     = 5
 )
 
 func initTemplates() error {

@@ -2467,9 +2467,8 @@ func TestFormCap(t *testing.T) {
 	defer setupTestDB(t)()
 	subToken, ownerEndpoint := fixtureRegistered(t, "alice")
 
-	// Fill the shared cap with regular endpoints (forms and endpoints share the limit)
-	for i := 0; i < maxEndpointsPerProfile; i++ {
-		fixtureEndpoint(t, "alice", subToken)
+	for i := 0; i < maxFormsPerProfile; i++ {
+		fixtureForm(t, "alice", subToken)
 	}
 
 	r := httptest.NewRequest("POST", "/api/profile/alice/forms", nil)
@@ -2477,7 +2476,7 @@ func TestFormCap(t *testing.T) {
 	withPathValue(r, "username", "alice")
 	rr := serve(handleCreateForm, r)
 	assertStatus(t, rr, 409)
-	if !strings.Contains(rr.Body.String(), "endpoint limit") {
-		t.Errorf("expected 'endpoint limit' in body, got: %s", rr.Body.String())
+	if !strings.Contains(rr.Body.String(), "form limit") {
+		t.Errorf("expected 'form limit' in body, got: %s", rr.Body.String())
 	}
 }

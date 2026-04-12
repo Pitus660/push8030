@@ -194,13 +194,13 @@ func handleCreateForm(w http.ResponseWriter, r *http.Request) {
 		count := 0
 		tx.Bucket(bucketSendEndps).ForEach(func(_, v []byte) error { //nolint:errcheck
 			var rec sendEndpRecord
-			if json.Unmarshal(v, &rec) == nil && rec.Username == username {
+			if json.Unmarshal(v, &rec) == nil && rec.Username == username && rec.FormOnly {
 				count++
 			}
 			return nil
 		})
-		if count >= maxEndpointsPerProfile {
-			return fmt.Errorf("endpoint limit reached")
+		if count >= maxFormsPerProfile {
+			return fmt.Errorf("form limit reached")
 		}
 		if err := tx.Bucket(bucketFormTokens).Put(formBucketKey(username, formToken), []byte(endpToken)); err != nil {
 			return err
@@ -208,8 +208,8 @@ func handleCreateForm(w http.ResponseWriter, r *http.Request) {
 		return tx.Bucket(bucketSendEndps).Put([]byte(endpToken), epData)
 	}); err != nil {
 		switch err.Error() {
-		case "endpoint limit reached":
-			http.Error(w, fmt.Sprintf("endpoint limit reached: maximum %d endpoints per profile", maxEndpointsPerProfile), 409)
+		case "form limit reached":
+			http.Error(w, fmt.Sprintf("form limit reached: maximum %d forms per profile", maxFormsPerProfile), 409)
 		default:
 			http.Error(w, "server error", 500)
 		}
