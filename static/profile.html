@@ -162,7 +162,7 @@
 
     /* Link code panel */
     #link-code-panel {
-      display: none;
+      display: none; position: relative;
       background: var(--surface); border: 1px solid var(--accent);
       border-radius: var(--radius); padding: 24px;
       margin-bottom: 16px; text-align: center;
@@ -175,6 +175,12 @@
     }
     .link-code-timer { font-size: 13px; color: var(--muted); }
     .link-code-hint { font-size: 13px; color: var(--muted); margin-top: 10px; }
+    .link-code-dismiss {
+      position: absolute; top: 10px; right: 12px;
+      background: none; border: none; cursor: pointer;
+      font-size: 18px; color: var(--muted); line-height: 1; padding: 2px 4px;
+    }
+    .link-code-dismiss:hover { color: var(--text); }
 
     /* Endpoint extra */
     .endpoint-extra { margin-top: 14px; }
@@ -392,6 +398,7 @@
         </div>
 
         <div id="link-code-panel">
+          <button class="link-code-dismiss" id="btn-dismiss-link-code" title="Dismiss">&times;</button>
           <div class="link-code-label">Share this code with your other browser</div>
           <div class="link-code-display" id="link-code-value"></div>
           <div class="link-code-timer">Expires in <span id="link-code-countdown">5:00</span></div>
@@ -959,6 +966,12 @@
       document.getElementById('link-code-countdown').textContent =
         m + ':' + String(s).padStart(2, '0');
     }
+
+    document.getElementById('btn-dismiss-link-code').addEventListener('click', () => {
+      const panel = document.getElementById('link-code-panel');
+      panel.style.display = 'none';
+      if (linkCodeTimer) { clearInterval(linkCodeTimer); linkCodeTimer = null; }
+    });
 
     // --- Endpoints ---
 

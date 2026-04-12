@@ -102,10 +102,19 @@
       padding: 12px 16px;
       border-radius: 7px;
       font-size: 14px; font-weight: 500;
-      display: none;
+      display: none; position: relative;
     }
     .status.success { background: #f0fdf4; color: var(--success); border: 1px solid #bbf7d0; }
     .status.error   { background: #fef2f2; color: var(--error);   border: 1px solid #fecaca; }
+    .status-body { padding-right: 24px; }
+    .status-meta { font-size: 12px; opacity: 0.75; margin-top: 4px; }
+    .status-dismiss {
+      position: absolute; top: 8px; right: 10px;
+      background: none; border: none; cursor: pointer;
+      font-size: 16px; line-height: 1; padding: 2px 4px;
+      color: inherit; opacity: 0.6;
+    }
+    .status-dismiss:hover { opacity: 1; }
 
     .spinner {
       width: 14px; height: 14px;
@@ -250,19 +259,40 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
         });
-        if (!res.ok) throw new Error(await res.text());
+        const sentAt = new Date().toLocaleTimeString();
+        if (!res.ok) throw Object.assign(new Error(await res.text()), { code: res.status });
         const data = await res.json();
+        const pushMeta = formatPushStatuses(data.statuses);
         status.className = 'status success';
-        status.textContent = `Notification sent to ${data.sent} browser${data.sent !== 1 ? 's' : ''}!`;
+        status.innerHTML = `<button class="status-dismiss" title="Dismiss">&times;</button><div class="status-body">Notification sent to ${data.sent} browser${data.sent !== 1 ? 's' : ''}!<div class="status-meta">${sentAt}${pushMeta ? ' &middot; ' + pushMeta : ''}</div></div>`;
         status.style.display = 'block';
       } catch (err) {
+        const sentAt = new Date().toLocaleTimeString();
         status.className = 'status error';
-        status.textContent = 'Failed to send: ' + err.message;
+        status.innerHTML = `<button class="status-dismiss" title="Dismiss">&times;</button><div class="status-body">Failed to send: ${err.message}<div class="status-meta">${sentAt}${err.code ? ' &middot; HTTP ' + err.code : ''}</div></div>`;
         status.style.display = 'block';
       } finally {
         btn.disabled = false;
+        const dismiss = status.querySelector('.status-dismiss');
+        if (dismiss) dismiss.addEventListener('click', () => { status.style.display = 'none'; });
       }
     });
+
+    const pushStatusText = {
+      201: 'Created', 202: 'Accepted',
+      400: 'Bad Request', 401: 'Unauthorized', 404: 'Not Found',
+      410: 'Gone', 413: 'Payload Too Large', 429: 'Too Many Requests',
+    };
+
+    function formatPushStatuses(statuses) {
+      if (!statuses || statuses.length === 0) return '';
+      const counts = {};
+      statuses.forEach(s => { counts[s] = (counts[s] || 0) + 1; });
+      return Object.entries(counts).map(([code, n]) => {
+        const label = pushStatusText[code] ? `${code} ${pushStatusText[code]}` : `HTTP ${code}`;
+        return n > 1 ? `${label} ×${n}` : label;
+      }).join(', ');
+    }
 
     init();
   </script>

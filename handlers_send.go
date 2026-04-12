@@ -234,11 +234,15 @@ func handleFormSend(w http.ResponseWriter, r *http.Request) {
 	close(ch)
 
 	sent, failed := 0, 0
+	var pushStatuses []int
 	for sr := range ch {
 		if sr.sent {
 			sent++
 		} else {
 			failed++
+		}
+		if sr.statusCode != 0 {
+			pushStatuses = append(pushStatuses, sr.statusCode)
 		}
 	}
 
@@ -264,7 +268,11 @@ func handleFormSend(w http.ResponseWriter, r *http.Request) {
 	})
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]int{"sent": sent, "failed": failed})
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"sent":     sent,
+		"failed":   failed,
+		"statuses": pushStatuses,
+	})
 }
 
 // --- Event helpers ---
