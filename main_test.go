@@ -1485,8 +1485,8 @@ func TestHandleSend_TitleFallsBackToLabel(t *testing.T) {
 	}
 	var payload map[string]interface{}
 	json.Unmarshal(calls[0].Payload, &payload)
-	if payload["title"] != "Test Browser" {
-		t.Errorf("title = %v, want 'Test Browser' (label fallback)", payload["title"])
+	if payload["title"] != "Test Endpoint" {
+		t.Errorf("title = %v, want 'Test Endpoint' (endpoint name fallback)", payload["title"])
 	}
 }
 

@@ -211,8 +211,9 @@
       <a href="/docs" style="font-size:13px;color:var(--muted);text-decoration:none;" onmouseover="this.style.color='var(--accent)'" onmouseout="this.style.color='var(--muted)'">Docs</a>
     </div>
 
-    <p class="tagline">Personal push notifications for scripts, webhooks, and forms — flexible by design.</p>
-    <p class="description">Register your browsers once, then trigger notifications however suits you: call a webhook URL from any script or monitoring tool, share a web form anyone can fill in, or download your VAPID keys to send directly from any machine without routing through this server. Subscribers join in one click — no account needed.</p>
+    <p class="tagline">Personal push notifications for scripts, webhooks, and forms.</p>
+    <p class="description" style="margin-bottom:8px">Register your browsers once, then trigger notifications however suits you: call a webhook URL from any script or monitoring tool, share a web form anyone can fill in, or download the config needed to send directly from any machine without routing through this server.</p>
+    <p class="description">Notifications arrive on your device even when the page is closed. Just <a href="https://datatracker.ietf.org/doc/html/rfc8030" target="_blank" rel="noopener">RFC 8030</a>, No proprietary app needed </p>
 
     <!-- Checking state -->
     <div id="state-loading">
@@ -234,11 +235,6 @@
     <!-- Not registered state -->
     <div id="state-unregistered">
 
-      <!-- iOS home screen notice -->
-      <div class="ios-notice" id="ios-notice">
-        <div><strong>Apple devices:</strong> Push notifications require this site to be added to your Home Screen first. In Safari, tap the Share button then <em>Add to Home Screen</em>, then open the app from your Home Screen before registering.</div>
-      </div>
-
       <!-- Register card -->
       <div class="card">
         <div class="card-title">Set up your profile</div>
@@ -246,7 +242,7 @@
         <div class="steps">
           <div class="step">
             <div class="step-num">1</div>
-            <div class="step-text">Pick a username — this becomes your profile URL.</div>
+            <div class="step-text">Pick a username, this becomes your profile URL.</div>
           </div>
           <div class="step">
             <div class="step-num">2</div>
@@ -254,13 +250,18 @@
           </div>
           <div class="step">
             <div class="step-num">3</div>
-            <div class="step-text">Send notifications via webhook API, web form, or downloaded VAPID keys — whichever fits your workflow.</div>
+            <div class="step-text">Send notifications via webhook API, web form.</div>
           </div>
         </div>
         <div class="input-label">Username</div>
         <input class="input-field" id="username-input" type="text" placeholder="e.g. alice" autocomplete="off" spellcheck="false">
         <button class="btn-primary" id="btn-register">Get started</button>
         <div class="status" id="register-status"></div>
+      </div>
+
+      <!-- iOS home screen notice -->
+      <div class="ios-notice" id="ios-notice">
+        <div><strong>Apple devices:</strong> Push notifications require this site to be added to your Home Screen first. In Safari, tap the Share button then <em>Add to Home Screen</em>, then open the app from your Home Screen before registering.</div>
       </div>
 
     </div>

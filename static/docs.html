@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Docs — push8030</title>
+  <title>Docs - push8030</title>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -222,7 +222,7 @@
       <h2>What is push8030?</h2>
       <p>
         push8030 is a personal push notification service. You register your browsers once,
-        then trigger notifications from wherever you like — a script, a cron job, a monitoring tool,
+        then trigger notifications from wherever you like: a script, a cron job, a monitoring tool,
         or a link you share with someone. Notifications arrive on your device even when the browser is closed.
       </p>
       <p>
@@ -233,7 +233,7 @@
       <p>
         Under the hood it uses
         <a href="https://datatracker.ietf.org/doc/html/rfc8030" target="_blank" rel="noopener">RFC 8030</a>
-        Web Push — the same standard browsers use for all push notifications.
+        Web Push, the same standard browsers use for all push notifications.
         No proprietary app, no email, no third-party relay.
       </p>
     </div>
@@ -254,7 +254,7 @@
           <div class="step-body">
             <strong>Add a second browser (recommended).</strong>
             From your profile, tap "Link code" to get a 6-digit code, then enter it on another device.
-            There are no passwords — if your only browser's subscription breaks, a second browser is how you get back in.
+            There are no passwords; if your only browser's subscription breaks, a second browser is how you get back in.
           </div>
         </div>
         <div class="step">
@@ -291,20 +291,17 @@
     <!-- THREE WAYS TO SEND -->
     <div class="section" id="three-ways">
       <h2>Three ways to send</h2>
-      <p>You can send notifications in three different ways — use whichever fits your workflow, or mix and match:</p>
+      <p>You can send notifications in three different ways; use whichever fits your workflow, or mix and match:</p>
       <div class="method-grid">
         <div class="method-card">
-          <div class="method-card-icon">🔗</div>
           <div class="method-card-title">API endpoint</div>
           <div class="method-card-body">A URL you POST to from scripts, cron jobs, monitoring tools, or any service that can send webhooks. <a href="#api-endpoint">Learn more →</a></div>
         </div>
         <div class="method-card">
-          <div class="method-card-icon">📋</div>
           <div class="method-card-title">Web form</div>
           <div class="method-card-body">A shareable page anyone can open in a browser to fill in a notification and send it. No API tokens exposed. <a href="#web-forms">Learn more →</a></div>
         </div>
         <div class="method-card">
-          <div class="method-card-icon">🔑</div>
           <div class="method-card-title">VAPID keys</div>
           <div class="method-card-body">Download your VAPID key pair and push directly to your browsers from your own server using any Web Push library. <a href="#vapid-keys">Learn more →</a></div>
         </div>
@@ -317,7 +314,7 @@
       <p>
         An API endpoint gives you a URL like <code>/api/send/&lt;token&gt;</code> that you can POST to from
         anywhere. The token in the URL is the only protection by default, so keep it out of public repos.
-        If it leaks, delete the endpoint and create a new one — the old URL stops working immediately.
+        If it leaks, delete the endpoint and create a new one; the old URL stops working immediately.
       </p>
       <p>
         You can optionally require a separate auth token, supplied as a request header or query string parameter,
@@ -366,7 +363,7 @@
       <h2>Web forms</h2>
       <p>
         A web form gives you a shareable URL at <code>/&lt;username&gt;/&lt;slug&gt;</code> that anyone
-        can open in a browser to send you a notification by filling in a short form — no script, no API token,
+        can open in a browser to send you a notification by filling in a short form, no script, no API token,
         no account required. Useful for alerting yourself from a shared dashboard, letting a teammate ping you,
         or triggering a notification from your phone.
       </p>
@@ -381,7 +378,7 @@
     <div class="section" id="vapid-keys">
       <h2>VAPID keys</h2>
       <p>
-        If you want to send push notifications directly from your own server — without routing through push8030
+        If you want to send push notifications directly from your own server, without routing through push8030
         at all — you can download your VAPID key pair. From your profile, click "Download VAPID keys" to get a
         JSON file containing your public and private keys. You can also download a per-browser bundle that
         includes the browser's push subscription alongside the keys.
@@ -427,7 +424,7 @@
         per field, whether the sender is allowed to override it:
       </p>
       <ul>
-        <li>If a field has a default and overriding is <strong>not</strong> allowed, that value is always used — the sender cannot change it. For example, lock the title to match an alert source.</li>
+        <li>If a field has a default and overriding is <strong>not</strong> allowed, that value is always used; the sender cannot change it. For example, lock the title to match an alert source.</li>
         <li>If overriding <strong>is</strong> allowed, API callers can supply a different value in their request, and web forms will show that field as an editable input.</li>
         <li>Fields with no default and override allowed are optional free-text for the sender.</li>
       </ul>
@@ -456,7 +453,7 @@
       <h2>Limits</h2>
       <p>
         Each profile is limited to 5 send endpoints and 30 registered browsers. These limits reflect the
-        intended use case — personal automation for one person or a small team. If you're doing something
+        intended use case: personal automation for one person or a small team. If you're doing something
         non-scummy and need more, <a href="#contact">get in touch</a> and I can raise them.
       </p>
       <p>
@@ -577,10 +574,10 @@
       <div class="faq-item">
         <div class="faq-q">My notification did not arrive. What happened?</div>
         <div class="faq-a">
-          Check the per-browser status on your profile page — it shows the last push result for each browser.
+          Check the per-browser status on your profile page; it shows the last push result for each browser.
           Common causes: notification permission was revoked, the push subscription expired, the device was
           offline longer than the TTL, or the push vendor rejected the message.
-          A <code>410 Gone</code> response means the subscription is permanently invalid — remove that
+          A <code>410 Gone</code> response means the subscription is permanently invalid; remove that
           browser and re-register it.
         </div>
       </div>
@@ -588,7 +585,7 @@
       <div class="faq-item">
         <div class="faq-q">Is this open source?</div>
         <div class="faq-a">
-          Not currently. No plans to open-source or monetise it — it is a personal project.
+          Not currently. No plans to open-source or monetise it; it is a personal project.
         </div>
       </div>
 
@@ -604,7 +601,7 @@
     <div class="section" id="contact">
       <h2>Contact</h2>
       <div class="contact-box">
-        <p>Questions, feedback, something broken, or anything else — please get in touch.</p>
+        <p>Questions, feedback, something broken, or anything else: please get in touch.</p>
         <p>Happy to hear from anyone using this, for any reason.</p>
         <p style="margin-top:16px;"><a href="mailto:ollybee+push8030@gmail.com">ollybee+push8030@gmail.com</a></p>
       </div>

@@ -202,7 +202,7 @@ func handleFormSend(w http.ResponseWriter, r *http.Request) {
 			}
 			title := resolved["title"]
 			if title == "" {
-				title = sub.Label
+				title = ep.Name
 			}
 			payload, _ := json.Marshal(map[string]any{
 				"title": title,
@@ -480,10 +480,10 @@ func handleSend(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 
-			// Title falls back to browser label if not provided
+			// Title falls back to endpoint name if not provided
 			title := resolved["title"]
 			if title == "" {
-				title = sub.Label
+				title = ep.Name
 			}
 
 			payload, _ := json.Marshal(map[string]any{
