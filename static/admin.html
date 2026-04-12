@@ -50,6 +50,8 @@
     .btn-ghost { background: var(--border); color: var(--text); }
     .btn-ghost:hover { background: #d5d2cb; }
     .btn-sm { padding: 5px 12px; font-size: 13px; }
+    .btn-danger { background: var(--error); color: #fff; }
+    .btn-danger:hover { background: #991b1b; }
 
     /* Login card */
     .login-card {
@@ -160,10 +162,14 @@
           <td class="stat-cell"><span>{{ .Guests }}</span></td>
           <td class="stat-cell"><span>{{ .Endpoints }}</span></td>
           <td class="stat-cell"><span>{{ .TotalPushes }}</span></td>
-          <td>
+          <td style="display:flex;gap:6px;align-items:center;">
             <form method="POST" action="/ollyisgod/impersonate">
               <input type="hidden" name="username" value="{{ .Username }}">
               <button type="submit" class="btn-accent btn-sm">Impersonate</button>
+            </form>
+            <form method="POST" action="/ollyisgod/delete-profile" onsubmit="return confirm('Delete profile {{ .Username }} and all its data?')">
+              <input type="hidden" name="username" value="{{ .Username }}">
+              <button type="submit" class="btn-danger btn-sm">Delete</button>
             </form>
           </td>
         </tr>

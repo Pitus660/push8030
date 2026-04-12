@@ -168,39 +168,12 @@ func handleDeleteBrowser(w http.ResponseWriter, r *http.Request) {
 			return nil
 		}
 
-		// No owner browsers left — free the username
-		if err := tx.Bucket(bucketHomes).Delete([]byte(username)); err != nil {
-			return err
-		}
-		var epKeys [][]byte
-		tx.Bucket(bucketSendEndps).ForEach(func(k, v []byte) error {
-			var ep sendEndpRecord
-			if json.Unmarshal(v, &ep) == nil && ep.Username == username {
-				epKeys = append(epKeys, append([]byte{}, k...))
-			}
-			return nil
-		})
-		for _, k := range epKeys {
-			if err := tx.Bucket(bucketSendEndps).Delete(k); err != nil {
-				return err
-			}
-		}
-		// Sweep any remaining guest subRecords for this username
-		var guestTokens [][]byte
-		tx.Bucket(bucketSubs).ForEach(func(k, v []byte) error {
-			var s subRecord
-			if json.Unmarshal(v, &s) == nil && s.Username == username && s.IsGuest {
-				guestTokens = append(guestTokens, append([]byte{}, k...))
-				tx.Bucket(bucketEndpIdx).Delete([]byte(s.Sub.Endpoint))
-			}
-			return nil
-		})
-		for _, k := range guestTokens {
-			if err := tx.Bucket(bucketSubs).Delete(k); err != nil {
-				return err
-			}
-		}
-		return nil
+		// No owner browsers left — free the username.
+		// deleteProfileTx removes the home record, all remaining subs
+		// (including guests), their endpoint-index entries, and all
+		// send endpoints with form-token entries. The browser we just
+		// deleted is already gone so it won't be touched again.
+		return deleteProfileTx(tx, username)
 	})
 
 	if err != nil {
@@ -281,6 +254,22 @@ func handlePruneBrowsers(w http.ResponseWriter, r *http.Request) {
 		}
 
 		pruned = len(deadTokens)
+		if pruned == 0 {
+			return nil
+		}
+
+		// If no owner browsers remain, tear down the profile.
+		ownerRemaining := 0
+		tx.Bucket(bucketSubs).ForEach(func(_, v []byte) error { //nolint:errcheck
+			var s subRecord
+			if json.Unmarshal(v, &s) == nil && s.Username == username && !s.IsGuest {
+				ownerRemaining++
+			}
+			return nil
+		})
+		if ownerRemaining == 0 {
+			return deleteProfileTx(tx, username)
+		}
 		return nil
 	})
 

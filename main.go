@@ -130,6 +130,7 @@ func newMux() *http.ServeMux {
 		mux.HandleFunc("POST "+s+"/logout", handleAdminLogout)
 		mux.HandleFunc("POST "+s+"/impersonate", handleAdminImpersonate)
 		mux.HandleFunc("GET "+s+"/stop-impersonate", handleAdminStopImpersonate)
+		mux.HandleFunc("POST "+s+"/delete-profile", handleAdminDeleteProfile)
 	}
 
 	mux.HandleFunc("GET /{username}", handleProfilePage)

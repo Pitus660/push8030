@@ -164,6 +164,46 @@ func profileVapidKeys(tx *bolt.Tx, username string) (pub, priv string) {
 	return vapidPub, vapidPriv
 }
 
+// deleteProfileTx removes all data for a profile within a bolt write
+// transaction: home record, all subs (owner and guest) with their
+// endpoint-index entries, all send endpoints with their form-token entries.
+func deleteProfileTx(tx *bolt.Tx, username string) error {
+	if err := tx.Bucket(bucketHomes).Delete([]byte(username)); err != nil {
+		return err
+	}
+	var subTokens [][]byte
+	tx.Bucket(bucketSubs).ForEach(func(k, v []byte) error { //nolint:errcheck
+		var s subRecord
+		if json.Unmarshal(v, &s) == nil && s.Username == username {
+			subTokens = append(subTokens, append([]byte{}, k...))
+			tx.Bucket(bucketEndpIdx).Delete([]byte(s.Sub.Endpoint)) //nolint:errcheck
+		}
+		return nil
+	})
+	for _, tok := range subTokens {
+		if err := tx.Bucket(bucketSubs).Delete(tok); err != nil {
+			return err
+		}
+	}
+	var epKeys [][]byte
+	tx.Bucket(bucketSendEndps).ForEach(func(k, v []byte) error { //nolint:errcheck
+		var ep sendEndpRecord
+		if json.Unmarshal(v, &ep) == nil && ep.Username == username {
+			epKeys = append(epKeys, append([]byte{}, k...))
+			if ep.FormToken != "" {
+				tx.Bucket(bucketFormTokens).Delete(formBucketKey(username, ep.FormToken)) //nolint:errcheck
+			}
+		}
+		return nil
+	})
+	for _, k := range epKeys {
+		if err := tx.Bucket(bucketSendEndps).Delete(k); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // applyConfigDefaults normalises endpoints created before per-endpoint config
 // was introduced: treat them as having only msg exposed to the caller.
 func applyConfigDefaults(cfg *EndpointConfig) {

@@ -1973,6 +1973,143 @@ func TestHandlePruneBrowsers_NoneToRemove(t *testing.T) {
 	}
 }
 
+func TestHandlePruneBrowsers_LastOwnerBrowser_DeletesProfile(t *testing.T) {
+	defer setupTestDB(t)()
+	ownerToken, ownerEndpoint := fixtureRegistered(t, "alice")
+	_ = fixtureEndpoint(t, "alice", ownerToken)
+
+	// Add a guest browser that should survive pruning consideration (guests are
+	// not counted as owner browsers), then also mark it dead so it gets pruned too.
+	guestEndpoint := "https://push.test/guest-prune"
+	sub := postJSON(t, "/api/profile/alice/subscribe", map[string]interface{}{
+		"subscription": map[string]string{"endpoint": guestEndpoint},
+	})
+	withPathValue(sub, "username", "alice")
+	assertStatus(t, serve(handleGuestSubscribe, sub), 201)
+
+	// Mark owner browser as dead (410)
+	db.Update(func(tx *bolt.Tx) error {
+		data := tx.Bucket(bucketSubs).Get([]byte(ownerToken))
+		var s subRecord
+		json.Unmarshal(data, &s)
+		s.LastPushStatus = 410
+		updated, _ := json.Marshal(s)
+		return tx.Bucket(bucketSubs).Put([]byte(ownerToken), updated)
+	})
+
+	// Prune — the guest endpoint is used to authenticate since it's still live.
+	// (In practice the user would use the owner endpoint but the auth check only
+	// requires the endpoint to belong to the profile, not to be non-guest.)
+	r := httptest.NewRequest("DELETE", "/api/profile/alice/browsers", nil)
+	withBrowserEndpoint(r, ownerEndpoint) // still in index at auth time
+	withPathValue(r, "username", "alice")
+	rr := serve(handlePruneBrowsers, r)
+	assertStatus(t, rr, 200)
+
+	var result map[string]int
+	decodeJSON(t, rr, &result)
+	if result["pruned"] != 1 {
+		t.Errorf("pruned = %d, want 1", result["pruned"])
+	}
+
+	db.View(func(tx *bolt.Tx) error {
+		if tx.Bucket(bucketHomes).Get([]byte("alice")) != nil {
+			t.Error("alice's home record should be deleted when last owner browser is pruned")
+		}
+		// All subs (including the guest) should be cleaned up
+		count := 0
+		tx.Bucket(bucketSubs).ForEach(func(_, v []byte) error {
+			var s subRecord
+			if json.Unmarshal(v, &s) == nil && s.Username == "alice" {
+				count++
+			}
+			return nil
+		})
+		if count != 0 {
+			t.Errorf("expected 0 subs after profile deletion, got %d", count)
+		}
+		return nil
+	})
+}
+
+// ---- handleAdminDeleteProfile ----
+
+func TestHandleAdminDeleteProfile(t *testing.T) {
+	defer setupTestDB(t)()
+	adminPassword = "testpass"
+	adminSlug = "admin-test"
+
+	ownerToken, _ := fixtureRegistered(t, "alice")
+	_ = fixtureEndpoint(t, "alice", ownerToken)
+
+	// Add a guest browser
+	guestSub := postJSON(t, "/api/profile/alice/subscribe", map[string]interface{}{
+		"subscription": map[string]string{"endpoint": "https://push.test/guest-admin"},
+	})
+	withPathValue(guestSub, "username", "alice")
+	assertStatus(t, serve(handleGuestSubscribe, guestSub), 201)
+
+	r := httptest.NewRequest("POST", "/admin-test/delete-profile", strings.NewReader("username=alice"))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.AddCookie(&http.Cookie{Name: "admin_session", Value: adminCookieValue()})
+	rr := serve(handleAdminDeleteProfile, r)
+	if rr.Code != http.StatusSeeOther {
+		t.Errorf("status = %d, want %d", rr.Code, http.StatusSeeOther)
+	}
+
+	db.View(func(tx *bolt.Tx) error {
+		if tx.Bucket(bucketHomes).Get([]byte("alice")) != nil {
+			t.Error("alice's home record should be deleted")
+		}
+		count := 0
+		tx.Bucket(bucketSubs).ForEach(func(_, v []byte) error {
+			var s subRecord
+			if json.Unmarshal(v, &s) == nil && s.Username == "alice" {
+				count++
+			}
+			return nil
+		})
+		if count != 0 {
+			t.Errorf("expected 0 subs, got %d", count)
+		}
+		epCount := 0
+		tx.Bucket(bucketSendEndps).ForEach(func(_, v []byte) error {
+			var ep sendEndpRecord
+			if json.Unmarshal(v, &ep) == nil && ep.Username == "alice" {
+				epCount++
+			}
+			return nil
+		})
+		if epCount != 0 {
+			t.Errorf("expected 0 endpoints, got %d", epCount)
+		}
+		return nil
+	})
+}
+
+func TestHandleAdminDeleteProfile_NotAdmin(t *testing.T) {
+	defer setupTestDB(t)()
+	adminPassword = "testpass"
+	adminSlug = "admin-test"
+
+	r := httptest.NewRequest("POST", "/admin-test/delete-profile", strings.NewReader("username=alice"))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rr := serve(handleAdminDeleteProfile, r)
+	assertStatus(t, rr, 403)
+}
+
+func TestHandleAdminDeleteProfile_NotFound(t *testing.T) {
+	defer setupTestDB(t)()
+	adminPassword = "testpass"
+	adminSlug = "admin-test"
+
+	r := httptest.NewRequest("POST", "/admin-test/delete-profile", strings.NewReader("username=nobody"))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.AddCookie(&http.Cookie{Name: "admin_session", Value: adminCookieValue()})
+	rr := serve(handleAdminDeleteProfile, r)
+	assertStatus(t, rr, 404)
+}
+
 // ---- validFormToken ----
 
 func TestValidFormToken(t *testing.T) {
@@ -2184,10 +2321,14 @@ func TestHandleFormSend_Success(t *testing.T) {
 	rr2 := serve(handleFormSend, r)
 	assertStatus(t, rr2, 200)
 
-	var result map[string]int
+	var result struct {
+		Sent     int   `json:"sent"`
+		Failed   int   `json:"failed"`
+		Statuses []int `json:"statuses"`
+	}
 	decodeJSON(t, rr2, &result)
-	if result["sent"] != 1 {
-		t.Errorf("sent = %d, want 1", result["sent"])
+	if result.Sent != 1 {
+		t.Errorf("sent = %d, want 1", result.Sent)
 	}
 
 	mock.mu.Lock()

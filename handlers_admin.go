@@ -5,6 +5,8 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"log"
 	"net/http"
 	"sort"
 	"time"
@@ -197,6 +199,34 @@ func handleAdminImpersonate(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteLaxMode,
 	})
 	http.Redirect(w, r, "/"+username, http.StatusSeeOther)
+}
+
+func handleAdminDeleteProfile(w http.ResponseWriter, r *http.Request) {
+	if !isAdminSession(r) {
+		http.Error(w, "forbidden", 403)
+		return
+	}
+	username := r.FormValue("username")
+	if username == "" {
+		http.Error(w, "missing username", 400)
+		return
+	}
+	err := db.Update(func(tx *bolt.Tx) error {
+		if tx.Bucket(bucketHomes).Get([]byte(username)) == nil {
+			return fmt.Errorf("not found")
+		}
+		return deleteProfileTx(tx, username)
+	})
+	if err != nil {
+		if err.Error() == "not found" {
+			http.Error(w, "user not found", 404)
+			return
+		}
+		log.Printf("admin delete profile error: %v", err)
+		http.Error(w, "server error", 500)
+		return
+	}
+	http.Redirect(w, r, "/"+adminSlug, http.StatusSeeOther)
 }
 
 func handleAdminStopImpersonate(w http.ResponseWriter, r *http.Request) {
