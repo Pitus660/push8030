@@ -30,6 +30,7 @@ Usernames must be 2–32 characters (letters, digits, hyphens, underscores). A b
 | `handlers_browsers.go` | Browser CRUD (list, rename, delete, prune), guest subscribe/unsubscribe, profile settings |
 | `handlers_endpoints.go` | Send endpoint and web form CRUD, endpoint config, form slug update |
 | `handlers_send.go` | `handleSend`, `handleFormSend`, form page/config, event helpers (`appendEvent`, `countRecentEvents`), field parsing and resolution |
+| `handlers_admin.go` | Admin dashboard — stats aggregation, passphrase auth (cookie-based), profile impersonation |
 | `static/profile.html` | Single-page profile UI — browser list, endpoint list, config panel, curl example, test button. Rendered server-side as a Go template (injects `username`). All subsequent data loaded via fetch. |
 | `static/form.html` | Web form page — allows anyone with the form URL to send a notification via a browser form. Rendered server-side (injects `username` and `formToken`). |
 | `static/index.html` | Landing page — username entry / registration start |
@@ -161,7 +162,20 @@ go build -o webnotify .
 PORT=8080 DB_PATH=webnotify.db ./webnotify
 ```
 
-Environment variables: `PORT` (default `8080`), `DB_PATH` (default `webnotify.db`).
+Environment variables:
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `PORT` | `8080` | HTTP listen port |
+| `DB_PATH` | `webnotify.db` | Path to BoltDB file |
+| `PUSH8030_ADMIN_SLUG` | *(unset)* | URL path for the admin page (e.g. `secret-admin` → `/secret-admin`) |
+| `PUSH8030_ADMIN_PASSWORD` | *(unset)* | Passphrase to log in to the admin page |
+
+## Admin
+
+An optional admin dashboard is available when both `PUSH8030_ADMIN_SLUG` and `PUSH8030_ADMIN_PASSWORD` are set. If either is unset, the admin routes are not registered and the page is unreachable.
+
+The dashboard lists all profiles with basic stats (owner browsers, guest subscribers, send endpoints, total pushes) and lets you silently impersonate any profile — viewing and managing it exactly as the owner would, without needing their browser subscription.
 
 ## Dependencies
 

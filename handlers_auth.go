@@ -102,6 +102,7 @@ func handleProfilePage(w http.ResponseWriter, r *http.Request) {
 	profileTmpl.Execute(w, map[string]any{
 		"Username":            username,
 		"GuestSignupsEnabled": !rec.GuestSignupsDisabled,
+		"AdminMode":           isAdminImpersonating(r, username),
 	})
 }
 
@@ -419,6 +420,12 @@ func handleJoin(w http.ResponseWriter, r *http.Request) {
 // authBrowser validates X-Browser-Endpoint header belongs to username.
 // Returns the subToken if valid, writes 403 and returns "" otherwise.
 func authBrowser(w http.ResponseWriter, r *http.Request, username string) string {
+	if isAdminImpersonating(r, username) {
+		if tok := findFirstOwnerSubToken(username); tok != "" {
+			return tok
+		}
+	}
+
 	endpoint := r.Header.Get("X-Browser-Endpoint")
 	if endpoint == "" {
 		http.Error(w, "missing X-Browser-Endpoint header", 403)

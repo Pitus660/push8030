@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Admin — push8030</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #f5f4f0;
+      --surface: #ffffff;
+      --border: #e2dfd8;
+      --text: #1a1917;
+      --muted: #6b6760;
+      --accent: #1a56c4;
+      --accent-hover: #1445a8;
+      --error: #b91c1c;
+      --radius: 10px;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+      min-height: 100vh;
+      padding: 40px 16px 80px;
+    }
+
+    .container { width: 100%; max-width: 860px; margin: 0 auto; }
+
+    .site-header {
+      display: flex; align-items: center; gap: 10px;
+      margin-bottom: 32px;
+    }
+    .logo-link { font-size: 16px; font-weight: 700; color: var(--text); text-decoration: none; }
+    .logo-link:hover { color: var(--accent); }
+    .header-sep { color: var(--border); margin: 0 4px; }
+    .header-title { font-size: 16px; font-weight: 600; color: var(--muted); }
+    .header-actions { margin-left: auto; display: flex; gap: 8px; }
+
+    button {
+      cursor: pointer; border: none; border-radius: 7px;
+      font-size: 14px; font-weight: 600;
+      padding: 8px 16px;
+      transition: background 0.15s;
+    }
+    .btn-accent { background: var(--accent); color: #fff; }
+    .btn-accent:hover { background: var(--accent-hover); }
+    .btn-ghost { background: var(--border); color: var(--text); }
+    .btn-ghost:hover { background: #d5d2cb; }
+    .btn-sm { padding: 5px 12px; font-size: 13px; }
+
+    /* Login card */
+    .login-card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 36px;
+      max-width: 360px; margin: 80px auto 0;
+      text-align: center;
+    }
+    .login-card h1 { font-size: 20px; margin-bottom: 6px; }
+    .login-card p { color: var(--muted); font-size: 14px; margin-bottom: 24px; }
+    .login-card input[type="password"] {
+      width: 100%; padding: 10px 14px; font-size: 15px;
+      border: 1px solid var(--border); border-radius: 7px;
+      background: var(--bg); color: var(--text);
+      margin-bottom: 12px; outline: none;
+    }
+    .login-card input[type="password"]:focus { border-color: var(--accent); }
+    .login-card button { width: 100%; padding: 10px; font-size: 15px; }
+
+    /* Stats table */
+    .section-header {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 16px;
+    }
+    .section-title { font-size: 17px; font-weight: 700; }
+    .profile-count { font-size: 13px; color: var(--muted); }
+
+    table {
+      width: 100%; border-collapse: collapse;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); overflow: hidden;
+      font-size: 14px;
+    }
+    th {
+      text-align: left; padding: 10px 16px;
+      background: var(--bg); border-bottom: 1px solid var(--border);
+      font-size: 12px; font-weight: 600; color: var(--muted);
+      text-transform: uppercase; letter-spacing: 0.04em;
+    }
+    td { padding: 12px 16px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: #faf9f7; }
+
+    .username-cell { font-weight: 600; }
+    .username-cell a { color: var(--accent); text-decoration: none; }
+    .username-cell a:hover { text-decoration: underline; }
+    .stat-cell { color: var(--muted); }
+    .stat-cell span { color: var(--text); font-weight: 500; }
+    .date-cell { color: var(--muted); font-size: 13px; }
+
+    .empty-state {
+      text-align: center; padding: 48px 0;
+      color: var(--muted); font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="site-header">
+      <a href="/" class="logo-link">push8030</a>
+      <span class="header-sep">/</span>
+      <span class="header-title">admin</span>
+      {{ if .Authed }}
+      <div class="header-actions">
+        <form method="POST" action="/ollyisgod/logout">
+          <button type="submit" class="btn-ghost btn-sm">Logout</button>
+        </form>
+      </div>
+      {{ end }}
+    </header>
+
+    {{ if not .Authed }}
+    <div class="login-card">
+      <h1>Admin access</h1>
+      <p>Enter the passphrase to continue.</p>
+      <form method="POST" action="/ollyisgod/login">
+        <input type="password" name="passphrase" placeholder="Passphrase" autofocus>
+        <button type="submit" class="btn-accent">Sign in</button>
+      </form>
+    </div>
+    {{ else }}
+    <div class="section-header">
+      <span class="section-title">Profiles</span>
+      <span class="profile-count">{{ len .Profiles }} total</span>
+    </div>
+
+    {{ if eq (len .Profiles) 0 }}
+    <div class="empty-state">No profiles yet.</div>
+    {{ else }}
+    <table>
+      <thead>
+        <tr>
+          <th>Username</th>
+          <th>Created</th>
+          <th>Browsers</th>
+          <th>Guests</th>
+          <th>Endpoints</th>
+          <th>Pushes</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {{ range .Profiles }}
+        <tr>
+          <td class="username-cell"><a href="/{{ .Username }}" target="_blank">{{ .Username }}</a></td>
+          <td class="date-cell">{{ .CreatedAt.Format "Jan 2, 2006" }}</td>
+          <td class="stat-cell"><span>{{ .OwnerBrowsers }}</span></td>
+          <td class="stat-cell"><span>{{ .Guests }}</span></td>
+          <td class="stat-cell"><span>{{ .Endpoints }}</span></td>
+          <td class="stat-cell"><span>{{ .TotalPushes }}</span></td>
+          <td>
+            <form method="POST" action="/ollyisgod/impersonate">
+              <input type="hidden" name="username" value="{{ .Username }}">
+              <button type="submit" class="btn-accent btn-sm">Impersonate</button>
+            </form>
+          </td>
+        </tr>
+        {{ end }}
+      </tbody>
+    </table>
+    {{ end }}
+    {{ end }}
+  </div>
+</body>
+</html>

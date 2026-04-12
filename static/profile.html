@@ -131,8 +131,14 @@
       cursor: pointer; border-radius: 4px;
       padding: 2px 6px; margin: -2px -6px;
       transition: background 0.1s;
+      text-decoration: underline dotted; text-underline-offset: 3px;
     }
     .item-label:hover { background: var(--border); }
+
+    .profile-controls {
+      display: flex; align-items: center; gap: 10px;
+      margin-bottom: 14px; flex-wrap: wrap;
+    }
     .item-label-input {
       font-size: 15px; font-weight: 500;
       background: var(--code-bg); border: 1px solid var(--accent);
@@ -287,7 +293,7 @@
     .config-saved-msg { font-size: 12px; color: var(--success); display: none; }
   </style>
 </head>
-<body data-username="{{ .Username }}" data-guest-signups-enabled="{{ .GuestSignupsEnabled }}">
+<body data-username="{{ .Username }}" data-guest-signups-enabled="{{ .GuestSignupsEnabled }}" data-admin-mode="{{ .AdminMode }}">
   <div class="container">
     <header class="site-header">
       <a href="/" class="logo-link">push8030</a>
@@ -296,6 +302,12 @@
       <div style="flex:1"></div>
       <a href="/docs" style="font-size:13px;color:var(--muted);text-decoration:none;" onmouseover="this.style.color='var(--accent)'" onmouseout="this.style.color='var(--muted)'">Docs</a>
     </header>
+
+    <div id="admin-banner" style="display:none; background:#fff8e1; border:1px solid #f59e0b; border-radius:7px; padding:8px 14px; margin-bottom:16px; font-size:13px; color:#92400e; display:none; align-items:center; gap:12px;">
+      <span>Admin — impersonating <strong>{{ .Username }}</strong></span>
+      <a href="/ollyisgod/stop-impersonate" style="color:#92400e; font-weight:600; text-decoration:none; margin-left:auto;">End impersonation</a>
+      <a href="/ollyisgod" style="color:#92400e; font-weight:600; text-decoration:none;">Dashboard</a>
+    </div>
 
     <div id="loading-state">
       <div class="spinner"></div>
@@ -349,24 +361,34 @@
           <button class="btn-accent" id="btn-join" style="margin-top: 22px;">Add this browser</button>
         </div>
         <div id="join-status" style="font-size: 13px; margin-top: 10px; min-height: 20px; display: flex; align-items: center; gap: 8px;"></div>
+        <div id="ios-notice" style="border: 1px solid var(--border); border-radius: var(--radius); padding: 13px 15px; margin-top: 16px; font-size: 13px; color: var(--muted); line-height: 1.6;">
+          <strong style="color: var(--text);">Apple devices:</strong> Push notifications require this site to be added to your Home Screen first. In Safari, tap the Share button then <em>Add to Home Screen</em>, then open the app from your Home Screen before registering.
+        </div>
       </div>
     </div>
 
     <div id="main">
+      <!-- Profile controls section -->
+      <div class="section">
+        <div class="section-header">
+          <div class="section-title">Profile</div>
+        </div>
+        <div class="profile-controls">
+          <label class="toggle-switch loading" id="toggle-guest-signups" title="Allow new browsers to subscribe as guests">
+            <input type="checkbox" id="guest-signups-checkbox" disabled>
+            <div class="toggle-track"><div class="toggle-thumb"></div></div>
+            <span style="font-size: 12px; color: var(--muted); white-space: nowrap;">Guest signups</span>
+          </label>
+          <button class="btn-ghost btn-sm" id="btn-download-vapid" title="Download VAPID key pair">Download VAPID keys</button>
+          <button class="btn-ghost btn-sm" id="btn-refresh-browsers" title="Refresh browsers, endpoints and forms">&#8635; Refresh</button>
+        </div>
+      </div>
+
       <!-- Browsers section -->
       <div class="section">
         <div class="section-header">
           <div class="section-title">Browsers</div>
-          <div style="display:flex; gap: 10px; align-items: center;">
-            <label class="toggle-switch loading" id="toggle-guest-signups" title="Allow new browsers to subscribe as guests">
-              <input type="checkbox" id="guest-signups-checkbox" disabled>
-              <div class="toggle-track"><div class="toggle-thumb"></div></div>
-              <span style="font-size: 12px; color: var(--muted); white-space: nowrap;">Guest signups</span>
-            </label>
-            <button class="btn-ghost btn-sm" id="btn-download-vapid" title="Download VAPID key pair">Download VAPID keys</button>
-            <button class="btn-ghost btn-sm" id="btn-refresh-browsers" title="Refresh browser list">&#8635;</button>
-            <button class="btn-accent btn-sm" id="btn-link-browser">Link new browser</button>
-          </div>
+          <button class="btn-accent btn-sm" id="btn-link-browser">Link new browser</button>
         </div>
 
         <div id="link-code-panel">
@@ -403,12 +425,14 @@
   <script>
     const username = document.body.dataset.username;
     const guestSignupsEnabled = document.body.dataset.guestSignupsEnabled === 'true';
+    const IS_ADMIN = document.body.dataset.adminMode === 'true';
     let myEndpoint = null;
     let allBrowsers = [];
     let linkCodeTimer = null;
 
     function apiHeaders(withBody) {
-      const h = { 'X-Browser-Endpoint': myEndpoint };
+      const h = {};
+      if (!IS_ADMIN) h['X-Browser-Endpoint'] = myEndpoint;
       if (withBody) h['Content-Type'] = 'application/json';
       return h;
     }
@@ -442,6 +466,14 @@
 
     async function init() {
       try {
+        if (IS_ADMIN) {
+          document.getElementById('admin-banner').style.display = 'flex';
+          document.getElementById('loading-state').style.display = 'none';
+          document.getElementById('main').style.display = 'block';
+          await Promise.all([loadBrowsers(), loadEndpoints(), loadSettings()]);
+          return;
+        }
+
         if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
           showAuthError('Push notifications are not supported in this browser.');
           return;
@@ -861,7 +893,9 @@
 
     // --- Refresh browsers ---
 
-    document.getElementById('btn-refresh-browsers').addEventListener('click', () => loadBrowsers());
+    document.getElementById('btn-refresh-browsers').addEventListener('click', async () => {
+      await Promise.all([loadBrowsers(), loadEndpoints()]);
+    });
 
     // --- Prune dead browsers ---
 
@@ -1424,8 +1458,8 @@
         { key: 'msg',     label: 'msg',     type: 'text',   placeholder: '(caller provides)',
           tip: 'Notification body text. Required — must come from the preset or the caller.',
           overrideTip: 'Allow the caller to supply or override the preset message text' },
-        { key: 'title',   label: 'title',   type: 'text',   placeholder: '(browser label)',
-          tip: 'Notification title. Defaults to the browser\'s label when not set.',
+        { key: 'title',   label: 'title',   type: 'text',   placeholder: '(endpoint name)',
+          tip: 'Notification title. Defaults to the endpoint name when not set.',
           overrideTip: 'Allow the caller to supply or override the preset title' },
         { key: 'ttl',     label: 'ttl',     type: 'text',   placeholder: '86400',
           tip: 'Seconds to keep the notification queued if the browser is offline (default 86400 = 24 h). Use 0 to discard immediately if not delivered.',
@@ -1774,6 +1808,19 @@
     }
 
     init();
+
+    // iOS home screen notice
+    (function() {
+      const ua = navigator.userAgent;
+      const isIOS = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      if (isIOS) {
+        const notice = document.getElementById('ios-notice');
+        notice.style.background = '#fefce8';
+        notice.style.borderColor = '#ca8a04';
+        notice.style.color = '#854d0e';
+        notice.querySelector('strong').style.color = '#713f12';
+      }
+    })();
   </script>
 </body>
 </html>

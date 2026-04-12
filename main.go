@@ -22,6 +22,9 @@ var (
 	vapidPub         string
 	profileTmpl      *template.Template
 	formTmpl         *template.Template
+	adminTmpl        *template.Template
+	adminSlug        string
+	adminPassword    string
 	sendNotification = webpush.SendNotification
 )
 
@@ -57,6 +60,13 @@ func initTemplates() error {
 		return err
 	}
 	formTmpl = template.Must(template.New("form").Parse(string(formData)))
+
+	adminData, err := staticFiles.ReadFile("static/admin.html")
+	if err != nil {
+		return err
+	}
+	adminTmpl = template.Must(template.New("admin").Parse(string(adminData)))
+
 	return nil
 }
 
@@ -112,6 +122,15 @@ func newMux() *http.ServeMux {
 	mux.HandleFunc("POST /api/recover", handleRecover)
 	mux.HandleFunc("POST /api/join", handleJoin)
 
+	if adminSlug != "" && adminPassword != "" {
+		s := "/" + adminSlug
+		mux.HandleFunc("GET "+s, handleAdminPage)
+		mux.HandleFunc("POST "+s+"/login", handleAdminLogin)
+		mux.HandleFunc("POST "+s+"/logout", handleAdminLogout)
+		mux.HandleFunc("POST "+s+"/impersonate", handleAdminImpersonate)
+		mux.HandleFunc("GET "+s+"/stop-impersonate", handleAdminStopImpersonate)
+	}
+
 	mux.HandleFunc("GET /{username}", handleProfilePage)
 	mux.HandleFunc("GET /{username}/{formToken}", handleFormPage)
 
@@ -155,6 +174,8 @@ func main() {
 	if dbPath == "" {
 		dbPath = "webnotify.db"
 	}
+	adminSlug = os.Getenv("PUSH8030_ADMIN_SLUG")
+	adminPassword = os.Getenv("PUSH8030_ADMIN_PASSWORD")
 
 	if err := initTemplates(); err != nil {
 		log.Fatal("profile template:", err)
