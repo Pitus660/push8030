@@ -491,3 +491,153 @@ func handleUpdateFormToken(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"form_url": formURL})
 }
+
+func handleRenameProfile(w http.ResponseWriter, r *http.Request) {
+	oldName := r.PathValue("username")
+	if authBrowser(w, r, oldName) == "" {
+		return
+	}
+
+	var req struct {
+		Username string `json:"username"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid JSON", 400)
+		return
+	}
+	newName := req.Username
+	if !validUsername(newName) {
+		http.Error(w, "invalid username: 2-32 chars, letters/numbers/hyphens/underscores only, and must not be a reserved name", 400)
+		return
+	}
+	if newName == oldName {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]string{
+			"username":    oldName,
+			"profile_url": "/" + oldName,
+		})
+		return
+	}
+
+	err := db.Update(func(tx *bolt.Tx) error {
+		homes := tx.Bucket(bucketHomes)
+		homeData := homes.Get([]byte(oldName))
+		if homeData == nil {
+			return fmt.Errorf("not found")
+		}
+		if homes.Get([]byte(newName)) != nil {
+			return fmt.Errorf("username taken")
+		}
+
+		if err := homes.Put([]byte(newName), homeData); err != nil {
+			return err
+		}
+		if err := homes.Delete([]byte(oldName)); err != nil {
+			return err
+		}
+
+		subs := tx.Bucket(bucketSubs)
+		var subUpdates [][2][]byte
+		subs.ForEach(func(k, v []byte) error { //nolint:errcheck
+			var s subRecord
+			if json.Unmarshal(v, &s) != nil || s.Username != oldName {
+				return nil
+			}
+			s.Username = newName
+			data, err := json.Marshal(s)
+			if err != nil {
+				return nil
+			}
+			subUpdates = append(subUpdates, [2][]byte{append([]byte{}, k...), data})
+			return nil
+		})
+		for _, u := range subUpdates {
+			if err := subs.Put(u[0], u[1]); err != nil {
+				return err
+			}
+		}
+
+		endps := tx.Bucket(bucketSendEndps)
+		var epUpdates [][2][]byte
+		var formRekeys [][2][]byte
+		endps.ForEach(func(k, v []byte) error { //nolint:errcheck
+			var ep sendEndpRecord
+			if json.Unmarshal(v, &ep) != nil || ep.Username != oldName {
+				return nil
+			}
+			ep.Username = newName
+			data, err := json.Marshal(ep)
+			if err != nil {
+				return nil
+			}
+			epUpdates = append(epUpdates, [2][]byte{append([]byte{}, k...), data})
+			if ep.FormToken != "" {
+				formRekeys = append(formRekeys, [2][]byte{
+					formBucketKey(oldName, ep.FormToken),
+					formBucketKey(newName, ep.FormToken),
+				})
+			}
+			return nil
+		})
+		for _, u := range epUpdates {
+			if err := endps.Put(u[0], u[1]); err != nil {
+				return err
+			}
+		}
+		formTokens := tx.Bucket(bucketFormTokens)
+		for _, rk := range formRekeys {
+			val := formTokens.Get(rk[0])
+			if val == nil {
+				continue
+			}
+			valCopy := append([]byte{}, val...)
+			if err := formTokens.Delete(rk[0]); err != nil {
+				return err
+			}
+			if err := formTokens.Put(rk[1], valCopy); err != nil {
+				return err
+			}
+		}
+
+		paircodes := tx.Bucket(bucketPaircodes)
+		var pcUpdates [][2][]byte
+		paircodes.ForEach(func(k, v []byte) error { //nolint:errcheck
+			var pc pairCodeRecord
+			if json.Unmarshal(v, &pc) != nil || pc.Username != oldName {
+				return nil
+			}
+			pc.Username = newName
+			data, err := json.Marshal(pc)
+			if err != nil {
+				return nil
+			}
+			pcUpdates = append(pcUpdates, [2][]byte{append([]byte{}, k...), data})
+			return nil
+		})
+		for _, u := range pcUpdates {
+			if err := paircodes.Put(u[0], u[1]); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	})
+
+	if err != nil {
+		switch err.Error() {
+		case "not found":
+			http.Error(w, "profile not found", 404)
+		case "username taken":
+			http.Error(w, "that name is already in use", 409)
+		default:
+			http.Error(w, "server error", 500)
+		}
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{
+		"username":    newName,
+		"profile_url": "/" + newName,
+	})
+}

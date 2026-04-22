@@ -157,7 +157,7 @@ func handleRegister(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid JSON", 400)
 		return
 	}
-	if !validUsername(req.Username) {
+	if req.Username != "" && !validUsername(req.Username) {
 		http.Error(w, "invalid username: 2-32 chars, letters/numbers/hyphens/underscores only, and must not be a reserved name", 400)
 		return
 	}
@@ -174,8 +174,15 @@ func handleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now()
+	username := req.Username
 	err = db.Update(func(tx *bolt.Tx) error {
-		if tx.Bucket(bucketHomes).Get([]byte(req.Username)) != nil {
+		if username == "" {
+			name, err := generateRandomUsername(tx)
+			if err != nil {
+				return err
+			}
+			username = name
+		} else if tx.Bucket(bucketHomes).Get([]byte(username)) != nil {
 			return fmt.Errorf("username taken")
 		}
 		homeData, _ := json.Marshal(homeRecord{
@@ -184,7 +191,7 @@ func handleRegister(w http.ResponseWriter, r *http.Request) {
 			VAPIDPrivateKey: privKey,
 			SetupToken:      setupToken,
 		})
-		return tx.Bucket(bucketHomes).Put([]byte(req.Username), homeData)
+		return tx.Bucket(bucketHomes).Put([]byte(username), homeData)
 	})
 
 	if err != nil {
@@ -201,6 +208,7 @@ func handleRegister(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(201)
 	json.NewEncoder(w).Encode(map[string]string{
+		"username":   username,
 		"publicKey":  pubKey,
 		"setupToken": setupToken,
 	})

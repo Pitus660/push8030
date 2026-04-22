@@ -280,6 +280,129 @@ func TestHandleRegister_MalformedJSON(t *testing.T) {
 	assertStatus(t, rr, 400)
 }
 
+func TestHandleRegister_EmptyUsernameGetsRandom(t *testing.T) {
+	defer setupTestDB(t)()
+
+	r := postJSON(t, "/api/register", map[string]string{})
+	rr := serve(handleRegister, r)
+	assertStatus(t, rr, 201)
+
+	var resp map[string]string
+	decodeJSON(t, rr, &resp)
+	name := resp["username"]
+	if name == "" {
+		t.Fatal("username should be populated in response")
+	}
+	if !validUsername(name) {
+		t.Errorf("assigned username %q does not pass validUsername", name)
+	}
+	if !strings.Contains(name, "-") {
+		t.Errorf("expected adjective-noun-NN format, got %q", name)
+	}
+	db.View(func(tx *bolt.Tx) error {
+		if tx.Bucket(bucketHomes).Get([]byte(name)) == nil {
+			t.Errorf("home record not created for %q", name)
+		}
+		return nil
+	})
+}
+
+// ---- handleRenameProfile ----
+
+func TestHandleRenameProfile_Success(t *testing.T) {
+	defer setupTestDB(t)()
+	subToken, endpoint := fixtureRegistered(t, "alice")
+	_, formToken := fixtureForm(t, "alice", subToken)
+
+	r := postJSON(t, "/api/profile/alice", map[string]string{"username": "alicia"})
+	r.Method = "PATCH"
+	withPathValue(r, "username", "alice")
+	withBrowserEndpoint(r, endpoint)
+	rr := serve(handleRenameProfile, r)
+	assertStatus(t, rr, 200)
+
+	var resp map[string]string
+	decodeJSON(t, rr, &resp)
+	if resp["username"] != "alicia" || resp["profile_url"] != "/alicia" {
+		t.Errorf("unexpected response: %+v", resp)
+	}
+
+	db.View(func(tx *bolt.Tx) error {
+		if tx.Bucket(bucketHomes).Get([]byte("alice")) != nil {
+			t.Error("old home record should be removed")
+		}
+		if tx.Bucket(bucketHomes).Get([]byte("alicia")) == nil {
+			t.Error("new home record should exist")
+		}
+		subData := tx.Bucket(bucketSubs).Get([]byte(subToken))
+		var s subRecord
+		json.Unmarshal(subData, &s)
+		if s.Username != "alicia" {
+			t.Errorf("sub username = %q, want alicia", s.Username)
+		}
+		if tx.Bucket(bucketFormTokens).Get(formBucketKey("alice", formToken)) != nil {
+			t.Error("old form token mapping should be removed")
+		}
+		if tx.Bucket(bucketFormTokens).Get(formBucketKey("alicia", formToken)) == nil {
+			t.Error("new form token mapping should exist")
+		}
+		found := false
+		tx.Bucket(bucketSendEndps).ForEach(func(_, v []byte) error {
+			var ep sendEndpRecord
+			json.Unmarshal(v, &ep)
+			if ep.Username == "alicia" {
+				found = true
+			}
+			if ep.Username == "alice" {
+				t.Error("endpoint still references old username")
+			}
+			return nil
+		})
+		if !found {
+			t.Error("no endpoint with new username found")
+		}
+		return nil
+	})
+}
+
+func TestHandleRenameProfile_Conflict(t *testing.T) {
+	defer setupTestDB(t)()
+	_, endpoint := fixtureRegistered(t, "alice")
+	fixtureRegistered(t, "bob")
+
+	r := postJSON(t, "/api/profile/alice", map[string]string{"username": "bob"})
+	r.Method = "PATCH"
+	withPathValue(r, "username", "alice")
+	withBrowserEndpoint(r, endpoint)
+	rr := serve(handleRenameProfile, r)
+	assertStatus(t, rr, 409)
+}
+
+func TestHandleRenameProfile_InvalidName(t *testing.T) {
+	defer setupTestDB(t)()
+	_, endpoint := fixtureRegistered(t, "alice")
+
+	for _, bad := range []string{"a", "bad name", "admin", ""} {
+		r := postJSON(t, "/api/profile/alice", map[string]string{"username": bad})
+		r.Method = "PATCH"
+		withPathValue(r, "username", "alice")
+		withBrowserEndpoint(r, endpoint)
+		rr := serve(handleRenameProfile, r)
+		assertStatus(t, rr, 400)
+	}
+}
+
+func TestHandleRenameProfile_Unauthorized(t *testing.T) {
+	defer setupTestDB(t)()
+	fixtureRegistered(t, "alice")
+
+	r := postJSON(t, "/api/profile/alice", map[string]string{"username": "alicia"})
+	r.Method = "PATCH"
+	withPathValue(r, "username", "alice")
+	rr := serve(handleRenameProfile, r)
+	assertStatus(t, rr, 403)
+}
+
 // ---- handleCompleteSetup ----
 
 func TestHandleCompleteSetup_Success(t *testing.T) {

@@ -32,7 +32,7 @@
       padding: 48px 16px;
     }
 
-    .container { width: 100%; max-width: 500px; }
+    .container { width: 100%; max-width: 720px; }
 
     .header {
       display: flex;
@@ -200,6 +200,24 @@
       color: #854d0e;
     }
     .ios-notice.ios-active strong { color: #713f12; }
+
+    .method-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 10px;
+      margin-top: 14px;
+      margin-bottom: 24px;
+    }
+    .method-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+    }
+    .method-card-title { font-size: 13px; font-weight: 700; color: var(--text); margin-bottom: 5px; }
+    .method-card-body { font-size: 13px; color: var(--muted); line-height: 1.5; }
+    .method-card-body a { color: var(--accent); text-decoration: none; }
+    .method-card-body a:hover { text-decoration: underline; }
   </style>
 </head>
 <body>
@@ -212,8 +230,22 @@
     </div>
 
     <p class="tagline">Personal push notifications for scripts, webhooks, and forms.</p>
-    <p class="description" style="margin-bottom:8px">Register your browsers once, then trigger notifications however suits you: call a webhook URL from any script or monitoring tool, share a web form anyone can fill in, or download the config needed to send directly from any machine without routing through this server.</p>
-    <p class="description">Notifications arrive on your device even when the page is closed. Just <a href="https://datatracker.ietf.org/doc/html/rfc8030" target="_blank" rel="noopener">RFC 8030</a>, No proprietary app needed </p>
+    <p class="description">Notifications arrive on your device even when the page is closed — just <a href="https://datatracker.ietf.org/doc/html/rfc8030" target="_blank" rel="noopener">RFC 8030</a>, no proprietary app needed.</p>
+    <p class="description" style="margin-bottom:0;">There are three ways to send:</p>
+    <div class="method-grid">
+      <div class="method-card">
+        <div class="method-card-title">API endpoint</div>
+        <div class="method-card-body">A URL you POST to from scripts, cron jobs, monitoring tools, or any service that can send webhooks. <a href="/docs#api-endpoint">Learn more →</a></div>
+      </div>
+      <div class="method-card">
+        <div class="method-card-title">Web form</div>
+        <div class="method-card-body">A shareable page anyone can open in a browser to fill in a notification and send it. No API tokens exposed. <a href="/docs#web-forms">Learn more →</a></div>
+      </div>
+      <div class="method-card">
+        <div class="method-card-title">VAPID keys</div>
+        <div class="method-card-body">Download your VAPID key pair and push directly to your browsers from your own server using any Web Push library. <a href="/docs#vapid-keys">Learn more →</a></div>
+      </div>
+    </div>
 
     <!-- Checking state -->
     <div id="state-loading">
@@ -237,24 +269,18 @@
 
       <!-- Register card -->
       <div class="card">
-        <div class="card-title">Set up your profile</div>
-        <div class="card-sub">Create a profile to get your shareable notification form.</div>
+        <div class="card-title">Register this browser</div>
+        <div class="card-sub">Two steps and you're done. You'll get a shareable URL you can rename later.</div>
         <div class="steps">
           <div class="step">
             <div class="step-num">1</div>
-            <div class="step-text">Pick a username, this becomes your profile URL.</div>
-          </div>
-          <div class="step">
-            <div class="step-num">2</div>
             <div class="step-text">Allow notifications when your browser asks.</div>
           </div>
           <div class="step">
-            <div class="step-num">3</div>
-            <div class="step-text">Send notifications via webhook API, web form.</div>
+            <div class="step-num">2</div>
+            <div class="step-text">Send notifications via webhook API, web form or directly.</div>
           </div>
         </div>
-        <div class="input-label">Username</div>
-        <input class="input-field" id="username-input" type="text" placeholder="e.g. alice" autocomplete="off" spellcheck="false">
         <button class="btn-primary" id="btn-register">Get started</button>
         <div class="status" id="register-status"></div>
       </div>
@@ -368,22 +394,16 @@
     const registerStatus = document.getElementById('register-status');
 
     registerBtn.addEventListener('click', async () => {
-      const username = document.getElementById('username-input').value.trim();
-      if (!username) {
-        setStatus(registerStatus, 'Please enter a username.', 'error');
-        return;
-      }
-
       registerBtn.disabled = true;
       try {
-        setStatus(registerStatus, 'Checking username...', 'loading');
+        setStatus(registerStatus, 'Creating your account...', 'loading');
         const claimRes = await fetch('/api/register', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username }),
+          body: JSON.stringify({}),
         });
         if (!claimRes.ok) throw new Error(await claimRes.text());
-        const { publicKey, setupToken } = await claimRes.json();
+        const { username, publicKey, setupToken } = await claimRes.json();
 
         setStatus(registerStatus, 'Requesting permission...', 'loading');
         const sub = await subscribeWithKey(publicKey);

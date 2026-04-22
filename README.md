@@ -8,15 +8,15 @@ Designed to bridge tools like Grafana, Alertmanager, or custom shell scripts to 
 
 ## How It Works
 
-1. Visit the landing page, choose a username — this creates your profile.
-2. On `/{username}`, register the current browser (stores a Web Push subscription).
+1. Visit the landing page and click **Get started** — the server assigns a random memorable ID (e.g. `happy-otter-42`) and registers the current browser (stores a Web Push subscription).
+2. Rename the profile inline at the top of `/{username}` if you want something different — old URL 404s after rename.
 3. Create a **send endpoint** (get back a URL like `/api/send/<token>`) and/or a **web form** (get back a URL like `/{username}/<slug>`).
 4. POST to the endpoint URL from anywhere; fill in the form from any browser — all targeted browsers receive the notification via Web Push.
 5. The service worker (`sw.js`) receives the push event and calls `showNotification`.
 
 Browser registration uses a pairing-code flow so the same profile can be accessed from multiple browsers without a password. A profile and its username are freed when the last browser is removed.
 
-Usernames must be 2–32 characters (letters, digits, hyphens, underscores). A blocklist of reserved names is enforced at registration time — these include names that conflict with top-level routes (`api`, `docs`, `sw`) and administratively sensitive names (`admin`, `root`, `support`, etc.).
+Usernames must be 2–32 characters (letters, digits, hyphens, underscores). A blocklist of reserved names is enforced at registration and rename time — these include names that conflict with top-level routes (`api`, `docs`, `sw`) and administratively sensitive names (`admin`, `root`, `support`, etc.).
 
 ## Core Files
 
@@ -26,6 +26,7 @@ Usernames must be 2–32 characters (letters, digits, hyphens, underscores). A b
 | `types.go` | All data structs and type constants (`homeRecord`, `subRecord`, `EndpointConfig`, `browserInfo`, etc.) |
 | `ratelimit.go` | In-memory rate limiter and per-route limit configs |
 | `helpers.go` | Shared utilities: `clientIP`, `scheme`, token/code generation, `validUsername`, `labelFromUA`, `profileVapidKeys`, `applyConfigDefaults` |
+| `usernames.go` | Adjective/noun wordlists and `generateRandomUsername` used for zero-friction signup |
 | `handlers_auth.go` | VAPID key endpoints, profile page, browser registration (`/api/register`, `/api/join`, etc.), `authBrowser`, pairing code |
 | `handlers_browsers.go` | Browser CRUD (list, rename, delete, prune), guest subscribe/unsubscribe, profile settings |
 | `handlers_endpoints.go` | Send endpoint and web form CRUD, endpoint config, form slug update |
@@ -33,7 +34,7 @@ Usernames must be 2–32 characters (letters, digits, hyphens, underscores). A b
 | `handlers_admin.go` | Admin dashboard — stats aggregation, passphrase auth (cookie-based), profile impersonation |
 | `static/profile.html` | Single-page profile UI — browser list, endpoint list, config panel, curl example, test button. Rendered server-side as a Go template (injects `username`). All subsequent data loaded via fetch. |
 | `static/form.html` | Web form page — allows anyone with the form URL to send a notification via a browser form. Rendered server-side (injects `username` and `formToken`). |
-| `static/index.html` | Landing page — username entry / registration start |
+| `static/index.html` | Landing page — one-click browser registration; server assigns a random memorable profile ID |
 | `static/sw.js` | Service worker — handles `push` events and `notificationclick`. Uses `skipWaiting` + `clients.claim` for immediate activation. |
 
 ## Data Model (`types.go`, `main.go`)
@@ -82,6 +83,8 @@ POST /api/check-browser                                        check if browser 
 POST /api/register                                             register new profile + browser
 POST /api/recover                                              start pairing from existing profile
 POST /api/join                                                 complete pairing with code
+
+PATCH  /api/profile/{username}                                 rename profile (old URL 404s after rename)
 
 POST   /api/profile/{username}/link-code                       generate pairing code
 GET    /api/profile/{username}/browsers                        list browsers

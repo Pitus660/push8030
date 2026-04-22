@@ -46,7 +46,20 @@
     .logo-link { font-size: 16px; font-weight: 700; color: var(--text); text-decoration: none; }
     .logo-link:hover { color: var(--accent); }
     .header-sep { color: var(--border); margin: 0 4px; }
-    .profile-name { font-size: 16px; font-weight: 600; color: var(--muted); }
+    .profile-name {
+      font-size: 16px; font-weight: 600; color: var(--muted);
+      font-family: inherit;
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: 5px;
+      padding: 2px 6px;
+      margin: 0;
+      outline: none;
+      min-width: 40px;
+    }
+    .profile-name:not([readonly]):hover { border-color: var(--border); cursor: text; }
+    .profile-name:focus { border-color: var(--accent); color: var(--text); background: var(--code-bg); }
+    .profile-rename-err { font-size: 12px; color: var(--error); }
 
     /* Auth error */
     #auth-error {
@@ -304,7 +317,8 @@
     <header class="site-header">
       <a href="/" class="logo-link">push8030</a>
       <span class="header-sep">/</span>
-      <span class="profile-name">{{ .Username }}</span>
+      <input class="profile-name" id="profile-name-input" value="{{ .Username }}" readonly maxlength="32" spellcheck="false" autocomplete="off">
+      <span class="profile-rename-err" id="profile-rename-err" style="display:none;"></span>
       <div style="flex:1"></div>
       <a href="/docs" style="font-size:13px;color:var(--muted);text-decoration:none;" onmouseover="this.style.color='var(--accent)'" onmouseout="this.style.color='var(--muted)'">Docs</a>
     </header>
@@ -477,6 +491,7 @@
           document.getElementById('admin-banner').style.display = 'flex';
           document.getElementById('loading-state').style.display = 'none';
           document.getElementById('main').style.display = 'block';
+          enableProfileRename();
           await Promise.all([loadBrowsers(), loadEndpoints(), loadSettings()]);
           return;
         }
@@ -520,10 +535,65 @@
         document.getElementById('loading-state').style.display = 'none';
         document.getElementById('main').style.display = 'block';
 
+        enableProfileRename();
         await Promise.all([loadBrowsers(), loadEndpoints(), loadSettings()]);
       } catch (err) {
         showAuthError('Error: ' + err.message);
       }
+    }
+
+    function enableProfileRename() {
+      const input = document.getElementById('profile-name-input');
+      const errEl = document.getElementById('profile-rename-err');
+      if (!input || input.dataset.renameReady) return;
+      input.dataset.renameReady = '1';
+      input.readOnly = false;
+
+      let currentName = input.value;
+      const resize = () => { input.size = Math.max(input.value.length + 1, 4); };
+      resize();
+      input.addEventListener('input', resize);
+
+      async function saveName() {
+        const next = input.value.trim();
+        if (!next || next === currentName) {
+          input.value = currentName;
+          resize();
+          return;
+        }
+        input.disabled = true;
+        errEl.style.display = 'none';
+        try {
+          const res = await fetch(`/api/profile/${encodeURIComponent(currentName)}`, {
+            method: 'PATCH',
+            headers: apiHeaders(true),
+            body: JSON.stringify({ username: next }),
+          });
+          if (!res.ok) {
+            errEl.textContent = (await res.text()).trim();
+            errEl.style.display = 'inline';
+            input.value = currentName;
+            resize();
+          } else {
+            const data = await res.json();
+            window.location.href = data.profile_url;
+            return;
+          }
+        } catch (err) {
+          errEl.textContent = 'Save failed';
+          errEl.style.display = 'inline';
+          input.value = currentName;
+          resize();
+        } finally {
+          input.disabled = false;
+        }
+      }
+
+      input.addEventListener('blur', saveName);
+      input.addEventListener('keydown', e => {
+        if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
+        if (e.key === 'Escape') { input.value = currentName; resize(); input.blur(); }
+      });
     }
 
     function showSubscribeView() {

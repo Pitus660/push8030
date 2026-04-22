@@ -139,6 +139,8 @@ func newMux() *http.ServeMux {
 	mux.HandleFunc("GET /api/form/{username}/{formToken}", handleGetFormConfig)
 	mux.HandleFunc("POST /api/form/{username}/{formToken}/send", handleFormSend)
 
+	mux.HandleFunc("PATCH /api/profile/{username}", handleRenameProfile)
+
 	mux.HandleFunc("GET /api/profile/{username}/vapid-public-key", handleProfileVapidKey)
 	mux.HandleFunc("GET /api/profile/{username}/vapid-keys", handleProfileVapidKeys)
 	mux.HandleFunc("POST /api/profile/{username}/complete-setup", handleCompleteSetup)
