@@ -235,6 +235,11 @@ func handleCompleteSetup(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "server error", 500)
 		return
 	}
+	endpToken, err := generateToken()
+	if err != nil {
+		http.Error(w, "server error", 500)
+		return
+	}
 
 	label := labelFromUA(r.Header.Get("User-Agent"))
 	now := time.Now()
@@ -270,7 +275,20 @@ func handleCompleteSetup(w http.ResponseWriter, r *http.Request) {
 		if err := tx.Bucket(bucketSubs).Put([]byte(subToken), subData); err != nil {
 			return err
 		}
-		return tx.Bucket(bucketEndpIdx).Put([]byte(req.Subscription.Endpoint), []byte(subToken))
+		if err := tx.Bucket(bucketEndpIdx).Put([]byte(req.Subscription.Endpoint), []byte(subToken)); err != nil {
+			return err
+		}
+
+		epData, _ := json.Marshal(sendEndpRecord{
+			Name:          "New Endpoint",
+			Username:      username,
+			BrowserTokens: []string{subToken},
+			CreatedAt:     now,
+			Config: EndpointConfig{
+				Msg: FieldConfig{Override: true, Value: "Hello World"},
+			},
+		})
+		return tx.Bucket(bucketSendEndps).Put([]byte(endpToken), epData)
 	})
 
 	if err != nil {
