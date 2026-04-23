@@ -57,8 +57,12 @@
       outline: none;
       min-width: 40px;
     }
-    .profile-name:not([readonly]):hover { border-color: var(--border); cursor: text; }
-    .profile-name:focus { border-color: var(--accent); color: var(--text); background: var(--code-bg); }
+    .profile-name:not([readonly]) {
+      border-color: var(--border); background: var(--code-bg); color: var(--text); cursor: text;
+    }
+    .profile-name:not([readonly]):hover { border-color: var(--muted); }
+    .profile-name:focus { border-color: var(--accent); }
+    .profile-rename-hint { font-size: 12px; color: var(--muted); font-style: italic; }
     .profile-rename-err { font-size: 12px; color: var(--error); }
 
     /* Auth error */
@@ -94,6 +98,8 @@
       margin-bottom: 14px;
     }
     .section-title { font-size: 17px; font-weight: 700; }
+    .section-desc { color: var(--muted); font-size: 13px; line-height: 1.55; margin: -6px 0 14px; }
+    .section-desc strong { color: var(--text); font-weight: 600; }
 
     /* Buttons */
     button {
@@ -317,7 +323,8 @@
     <header class="site-header">
       <a href="/" class="logo-link">push8030</a>
       <span class="header-sep">/</span>
-      <input class="profile-name" id="profile-name-input" value="{{ .Username }}" readonly maxlength="32" spellcheck="false" autocomplete="off">
+      <input class="profile-name" id="profile-name-input" value="{{ .Username }}" readonly maxlength="32" spellcheck="false" autocomplete="off" title="Click to rename this profile">
+      <span class="profile-rename-hint" id="profile-rename-hint" style="display:none;">click to rename</span>
       <span class="profile-rename-err" id="profile-rename-err" style="display:none;"></span>
       <div style="flex:1"></div>
       <a href="/docs" style="font-size:13px;color:var(--muted);text-decoration:none;" onmouseover="this.style.color='var(--accent)'" onmouseout="this.style.color='var(--muted)'">Docs</a>
@@ -408,15 +415,19 @@
       <div class="section">
         <div class="section-header">
           <div class="section-title">Browsers</div>
-          <button class="btn-accent btn-sm" id="btn-link-browser">Link new browser</button>
+          <button class="btn-accent btn-sm" id="btn-link-browser" title="Generate a 6-digit code to register another browser as an admin">Add admin browser</button>
         </div>
+        <p class="section-desc">
+          <strong>Admin</strong> browsers can manage this profile &mdash; add them by clicking <em>Add admin browser</em> to generate a link code, then entering it on your other browser.
+          <strong>Guest</strong> browsers only receive notifications and subscribe themselves from this page's public URL when guest signups are enabled.
+        </p>
 
         <div id="link-code-panel">
           <button class="link-code-dismiss" id="btn-dismiss-link-code" title="Dismiss">&times;</button>
-          <div class="link-code-label">Share this code with your other browser</div>
+          <div class="link-code-label">Share this code with another browser to add it as an admin</div>
           <div class="link-code-display" id="link-code-value"></div>
           <div class="link-code-timer">Expires in <span id="link-code-countdown">5:00</span></div>
-          <div class="link-code-hint">Visit this profile on another browser and enter the code to add it as an owner device</div>
+          <div class="link-code-hint">Visit this profile on the other browser and enter the code to register it as an admin device</div>
         </div>
 
         <button class="btn-danger btn-sm" id="btn-prune-browsers" style="display:none; margin-bottom:10px;">Prune dead browsers</button>
@@ -545,14 +556,18 @@
     function enableProfileRename() {
       const input = document.getElementById('profile-name-input');
       const errEl = document.getElementById('profile-rename-err');
+      const hintEl = document.getElementById('profile-rename-hint');
       if (!input || input.dataset.renameReady) return;
       input.dataset.renameReady = '1';
       input.readOnly = false;
+      if (hintEl) hintEl.style.display = 'inline';
 
       let currentName = input.value;
       const resize = () => { input.size = Math.max(input.value.length + 1, 4); };
       resize();
       input.addEventListener('input', resize);
+      input.addEventListener('focus', () => { if (hintEl) hintEl.style.display = 'none'; });
+      input.addEventListener('blur', () => { if (hintEl) hintEl.style.display = 'inline'; });
 
       async function saveName() {
         const next = input.value.trim();
