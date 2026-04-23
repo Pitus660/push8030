@@ -16,10 +16,13 @@ import (
 //go:embed static
 var staticFiles embed.FS
 
+const Version = "0.1.0"
+
 var (
 	db               *bolt.DB
 	vapidPriv        string
 	vapidPub         string
+	indexTmpl        *template.Template
 	profileTmpl      *template.Template
 	formTmpl         *template.Template
 	adminTmpl        *template.Template
@@ -50,6 +53,12 @@ const (
 )
 
 func initTemplates() error {
+	indexData, err := staticFiles.ReadFile("static/index.html")
+	if err != nil {
+		return err
+	}
+	indexTmpl = template.Must(template.New("index").Parse(string(indexData)))
+
 	tmplData, err := staticFiles.ReadFile("static/profile.html")
 	if err != nil {
 		return err
@@ -202,13 +211,8 @@ func main() {
 // --- Static handlers ---
 
 func handleIndex(w http.ResponseWriter, r *http.Request) {
-	data, err := staticFiles.ReadFile("static/index.html")
-	if err != nil {
-		http.Error(w, "not found", 404)
-		return
-	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write(data)
+	indexTmpl.Execute(w, map[string]string{"Version": Version})
 }
 
 func handleDocs(w http.ResponseWriter, r *http.Request) {

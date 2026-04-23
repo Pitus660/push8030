@@ -1,6 +1,8 @@
 # push8030
 
-A self-hosted web push notification gateway. You register one or more browsers, create named send endpoints, then POST to an endpoint URL from any script or webhook to deliver a browser notification — no app, no email, no third-party service.
+A self-hosted web push notification gateway. Single Go binary, embedded BoltDB, no external dependencies. You register one or more browsers, create named send endpoints, then POST to an endpoint URL from any script or webhook to deliver a browser notification — no app, no email, no third-party service.
+
+Open source. A public instance runs at [push8030.com](https://push8030.com), but anyone can self-host their own.
 
 ## Purpose
 
@@ -17,6 +19,67 @@ Designed to bridge tools like Grafana, Alertmanager, or custom shell scripts to 
 Browser registration uses a pairing-code flow so the same profile can be accessed from multiple browsers without a password. A profile and its username are freed when the last browser is removed.
 
 Usernames must be 2–32 characters (letters, digits, hyphens, underscores). A blocklist of reserved names is enforced at registration and rename time — these include names that conflict with top-level routes (`api`, `docs`, `sw`) and administratively sensitive names (`admin`, `root`, `support`, etc.).
+
+## Self-hosting
+
+### Build
+
+```sh
+go build -o push8030 .
+```
+
+The result is a single statically-linked binary with all HTML/JS/CSS embedded. Copy it to a server, make it executable, and run it. All state lives in a single BoltDB file (`push8030.db`) that is created on first run.
+
+### Run
+
+```sh
+PORT=8080 DB_PATH=/var/lib/push8030/push8030.db ./push8030
+```
+
+Environment variables:
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `PORT` | `8080` | HTTP listen port |
+| `DB_PATH` | `push8030.db` | Path to BoltDB file |
+| `PUSH8030_ADMIN_SLUG` | *(unset)* | URL path for the admin page (e.g. `secret-admin` → `/secret-admin`) |
+| `PUSH8030_ADMIN_PASSWORD` | *(unset)* | Passphrase to log in to the admin page |
+
+### TLS / reverse proxy
+
+The binary speaks plain HTTP only — there is no built-in TLS. **Web Push requires HTTPS** (browsers refuse to register service workers over plain HTTP on non-localhost origins), so you must run it behind a reverse proxy (Caddy, nginx, Traefik, etc.) that terminates TLS. Example with Caddy:
+
+```
+push.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+### systemd unit
+
+A minimal unit file:
+
+```ini
+[Unit]
+Description=push8030 web push gateway
+After=network.target
+
+[Service]
+User=push8030
+Group=push8030
+WorkingDirectory=/var/lib/push8030
+ExecStart=/opt/push8030/push8030
+Environment=PORT=8080
+Environment=DB_PATH=/var/lib/push8030/push8030.db
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+### Backup
+
+The whole service state is one file — `push8030.db`. Snapshot it while the service is stopped, or use `bbolt` to copy it live.
 
 ## Core Files
 
@@ -39,7 +102,7 @@ Usernames must be 2–32 characters (letters, digits, hyphens, underscores). A b
 
 ## Data Model (`types.go`, `main.go`)
 
-All state is in a single BoltDB file (`webnotify.db`). Ten buckets:
+All state is in a single BoltDB file (`push8030.db`). Ten buckets:
 
 | Bucket | Key | Value |
 |--------|-----|-------|
@@ -158,22 +221,6 @@ The profile page provides two download actions, both accessible only to authenti
 
 This bundle can be used directly with any Web Push library (e.g. `webpush-go`, `web-push` for Node) to deliver notifications offline — without routing through this server.
 
-## Running
-
-```sh
-go build -o webnotify .
-PORT=8080 DB_PATH=webnotify.db ./webnotify
-```
-
-Environment variables:
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `PORT` | `8080` | HTTP listen port |
-| `DB_PATH` | `webnotify.db` | Path to BoltDB file |
-| `PUSH8030_ADMIN_SLUG` | *(unset)* | URL path for the admin page (e.g. `secret-admin` → `/secret-admin`) |
-| `PUSH8030_ADMIN_PASSWORD` | *(unset)* | Passphrase to log in to the admin page |
-
 ## Admin
 
 An optional admin dashboard is available when both `PUSH8030_ADMIN_SLUG` and `PUSH8030_ADMIN_PASSWORD` are set. If either is unset, the admin routes are not registered and the page is unreachable.
@@ -185,3 +232,7 @@ The dashboard lists all profiles with basic stats (owner browsers, guest subscri
 - `github.com/SherClockHolmes/webpush-go` — VAPID signing and Web Push dispatch
 - `go.etcd.io/bbolt` — embedded key/value store
 - No frontend build step; all JS is vanilla, inlined in `profile.html`
+
+## License
+
+MIT — see [LICENSE](LICENSE).
