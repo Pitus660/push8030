@@ -20,6 +20,25 @@ Browser registration uses a pairing-code flow so the same profile can be accesse
 
 Usernames must be 2–32 characters (letters, digits, hyphens, underscores). A blocklist of reserved names is enforced at registration and rename time — these include names that conflict with top-level routes (`api`, `docs`, `sw`) and administratively sensitive names (`admin`, `root`, `support`, etc.).
 
+## Add a large image
+
+The `image` field adds a large picture to the expanded notification in browsers that support it, such as Chrome on Android. Use `icon` for the small icon alongside the notification.
+
+1. Open **Configure** on your send endpoint.
+2. Under **Notification Defaults**, check **Override** next to `image` and save. This lets the webhook supply the image URL. To use the same picture every time, enter a preset URL and leave **Override** unchecked.
+3. For an endpoint using **JSON body**, include the image URL in the request.
+
+```sh
+curl -X POST 'https://push.example.com/api/send/YOUR_TOKEN' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "msg": "Aircraft detected",
+    "image": "https://example.com/aircraft.jpg"
+  }'
+```
+
+For **Form body**, send the URL as the `image` field. For **HTTP headers**, use `X-Image`. The image URL must be reachable by the receiving browser.
+
 ## Self-hosting
 
 ### Build
