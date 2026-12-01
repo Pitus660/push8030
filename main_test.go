@@ -1284,6 +1284,63 @@ func TestHandleSend_JSON_Success(t *testing.T) {
 	}
 }
 
+func TestHandleSend_ImageUsesEndpointOverride(t *testing.T) {
+	defer setupTestDB(t)()
+	subToken, _ := fixtureRegistered(t, "alice")
+	const icon = "https://example.com/thumbnail.jpg"
+	const image = "https://example.com/full.jpg"
+	const preset = "https://example.com/preset.jpg"
+
+	for _, tc := range []struct {
+		name  string
+		image FieldConfig
+		want  string
+	}{
+		{name: "existing endpoint", want: ""},
+		{name: "caller image", image: FieldConfig{Override: true}, want: image},
+		{name: "fixed image", image: FieldConfig{Value: preset}, want: preset},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			token := fixtureEndpoint(t, "alice", subToken)
+			if err := db.Update(func(tx *bolt.Tx) error {
+				b := tx.Bucket(bucketSendEndps)
+				var endpoint sendEndpRecord
+				if err := json.Unmarshal(b.Get([]byte(token)), &endpoint); err != nil {
+					return err
+				}
+				endpoint.Config.Icon = FieldConfig{Override: true}
+				endpoint.Config.Image = tc.image
+				data, err := json.Marshal(endpoint)
+				if err != nil {
+					return err
+				}
+				return b.Put([]byte(token), data)
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			mock, restore := installMockSend(t, 201)
+			defer restore()
+			r := postJSON(t, "/api/send/"+token, map[string]string{
+				"msg": "Aircraft detected", "icon": icon, "image": image,
+			})
+			withPathValue(r, "endpointToken", token)
+			assertStatus(t, serve(handleSend, r), 200)
+
+			if len(mock.calls) != 1 {
+				t.Fatalf("got %d notifications, want 1", len(mock.calls))
+			}
+			var message map[string]string
+			if err := json.Unmarshal(mock.calls[0].Payload, &message); err != nil {
+				t.Fatal(err)
+			}
+			if message["image"] != tc.want || message["icon"] != icon {
+				t.Errorf("image = %q, icon = %q, want %q and %q", message["image"], message["icon"], tc.want, icon)
+			}
+		})
+	}
+}
+
 func TestHandleSend_Form_Success(t *testing.T) {
 	defer setupTestDB(t)()
 	subToken, _ := fixtureRegistered(t, "alice")

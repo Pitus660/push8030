@@ -390,7 +390,7 @@ func TestParseIncomingFields_Form(t *testing.T) {
 func TestParseIncomingFields_Headers(t *testing.T) {
 	t.Parallel()
 
-	t.Run("all 8 headers extracted", func(t *testing.T) {
+	t.Run("all 9 headers extracted", func(t *testing.T) {
 		t.Parallel()
 		r := httptest.NewRequest("POST", "/", nil)
 		r.Header.Set("X-Msg", "hello")
@@ -399,13 +399,14 @@ func TestParseIncomingFields_Headers(t *testing.T) {
 		r.Header.Set("X-Urgency", "high")
 		r.Header.Set("X-Topic", "topic1")
 		r.Header.Set("X-Icon", "https://example.com/icon.png")
+		r.Header.Set("X-Image", "https://example.com/image.jpg")
 		r.Header.Set("X-Url", "https://example.com")
 		r.Header.Set("X-Tag", "mytag")
 		fields := parseIncomingFields(r, RequestFormatHeaders)
 		want := map[string]string{
 			"msg": "hello", "title": "title", "ttl": "3600",
 			"urgency": "high", "topic": "topic1",
-			"icon": "https://example.com/icon.png", "url": "https://example.com", "tag": "mytag",
+			"icon": "https://example.com/icon.png", "image": "https://example.com/image.jpg", "url": "https://example.com", "tag": "mytag",
 		}
 		for k, v := range want {
 			if fields[k] != v {

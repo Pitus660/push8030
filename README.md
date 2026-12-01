@@ -121,7 +121,7 @@ Event buckets store keys of the form `<32-byte-token> + 0x00 + <8-byte big-endia
 
 ## Endpoint Configuration (`EndpointConfig`)
 
-Each send endpoint carries an `EndpointConfig` with eight notification fields (`msg`, `title`, `ttl`, `urgency`, `topic`, `icon`, `url`, `tag`). Each field is a `FieldConfig{Value, Override}`:
+Each send endpoint carries an `EndpointConfig` with nine notification fields (`msg`, `title`, `ttl`, `urgency`, `topic`, `icon`, `image`, `url`, `tag`). Each field is a `FieldConfig{Value, Override}`:
 
 - `Value` — preset sent on every notification regardless of caller
 - `Override: true` — caller is allowed to supply/replace the value

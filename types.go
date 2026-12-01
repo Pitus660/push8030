@@ -55,6 +55,7 @@ type EndpointConfig struct {
 	Urgency       FieldConfig   `json:"urgency"`
 	Topic         FieldConfig   `json:"topic"`
 	Icon          FieldConfig   `json:"icon"`
+	Image         FieldConfig   `json:"image"`
 	URL           FieldConfig   `json:"url"`
 	Tag           FieldConfig   `json:"tag"`
 	RequestFormat RequestFormat `json:"request_format"`

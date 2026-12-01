@@ -141,7 +141,7 @@ func handleFormSend(w http.ResponseWriter, r *http.Request) {
 	caller := map[string]string{}
 	var raw map[string]interface{}
 	json.NewDecoder(r.Body).Decode(&raw)
-	for _, key := range []string{"msg", "title", "ttl", "urgency", "topic", "icon", "url", "tag"} {
+	for _, key := range []string{"msg", "title", "ttl", "urgency", "topic", "icon", "image", "url", "tag"} {
 		if v, ok := raw[key]; ok {
 			caller[key] = fmt.Sprintf("%v", v)
 		}
@@ -154,6 +154,7 @@ func handleFormSend(w http.ResponseWriter, r *http.Request) {
 		"urgency": resolveField(caller["urgency"], ep.Config.Urgency),
 		"topic":   resolveField(caller["topic"], ep.Config.Topic),
 		"icon":    resolveField(caller["icon"], ep.Config.Icon),
+		"image":   resolveField(caller["image"], ep.Config.Image),
 		"url":     resolveField(caller["url"], ep.Config.URL),
 		"tag":     resolveField(caller["tag"], ep.Config.Tag),
 	}
@@ -208,6 +209,7 @@ func handleFormSend(w http.ResponseWriter, r *http.Request) {
 				"title": title,
 				"body":  resolved["msg"],
 				"icon":  resolved["icon"],
+				"image": resolved["image"],
 				"url":   resolved["url"],
 				"tag":   resolved["tag"],
 			})
@@ -334,7 +336,7 @@ func parseIncomingFields(r *http.Request, format RequestFormat) map[string]strin
 	switch format {
 	case RequestFormatForm:
 		r.ParseForm()
-		for _, key := range []string{"msg", "title", "ttl", "urgency", "topic", "icon", "url", "tag"} {
+		for _, key := range []string{"msg", "title", "ttl", "urgency", "topic", "icon", "image", "url", "tag"} {
 			if v := r.FormValue(key); v != "" {
 				fields[key] = v
 			}
@@ -342,7 +344,7 @@ func parseIncomingFields(r *http.Request, format RequestFormat) map[string]strin
 	case RequestFormatHeaders:
 		headerMap := map[string]string{
 			"msg": "X-Msg", "title": "X-Title", "ttl": "X-Ttl",
-			"urgency": "X-Urgency", "topic": "X-Topic", "icon": "X-Icon",
+			"urgency": "X-Urgency", "topic": "X-Topic", "icon": "X-Icon", "image": "X-Image",
 			"url": "X-Url", "tag": "X-Tag",
 		}
 		for field, header := range headerMap {
@@ -353,7 +355,7 @@ func parseIncomingFields(r *http.Request, format RequestFormat) map[string]strin
 	default: // json
 		var raw map[string]interface{}
 		json.NewDecoder(r.Body).Decode(&raw)
-		for _, key := range []string{"msg", "title", "ttl", "urgency", "topic", "icon", "url", "tag"} {
+		for _, key := range []string{"msg", "title", "ttl", "urgency", "topic", "icon", "image", "url", "tag"} {
 			if v, ok := raw[key]; ok {
 				fields[key] = fmt.Sprintf("%v", v)
 			}
@@ -439,6 +441,7 @@ func handleSend(w http.ResponseWriter, r *http.Request) {
 		"urgency": resolveField(caller["urgency"], ep.Config.Urgency),
 		"topic":   resolveField(caller["topic"], ep.Config.Topic),
 		"icon":    resolveField(caller["icon"], ep.Config.Icon),
+		"image":   resolveField(caller["image"], ep.Config.Image),
 		"url":     resolveField(caller["url"], ep.Config.URL),
 		"tag":     resolveField(caller["tag"], ep.Config.Tag),
 	}
@@ -498,6 +501,7 @@ func handleSend(w http.ResponseWriter, r *http.Request) {
 				"title": title,
 				"body":  resolved["msg"],
 				"icon":  resolved["icon"],
+				"image": resolved["image"],
 				"url":   resolved["url"],
 				"tag":   resolved["tag"],
 			})

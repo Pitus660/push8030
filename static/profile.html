@@ -1427,9 +1427,9 @@
 
         // Send the same values the curl example would show: preset value if set,
         // otherwise the same example fallback buildCurlExample uses.
-        const fieldNames = ['msg', 'title', 'ttl', 'urgency', 'topic', 'icon', 'url', 'tag'];
+        const fieldNames = ['msg', 'title', 'ttl', 'urgency', 'topic', 'icon', 'image', 'url', 'tag'];
         const examples = { msg: 'Hello World', title: 'My title', ttl: '3600',
-          urgency: 'normal', topic: 'alert-1', icon: 'https://example.com/icon.png',
+          urgency: 'normal', topic: 'alert-1', icon: 'https://example.com/icon.png', image: 'https://example.com/image.jpg',
           url: 'https://example.com', tag: 'group-1' };
         const toSend = {};
         for (const f of fieldNames) {
@@ -1444,7 +1444,7 @@
           body = Object.entries(toSend).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
         } else if (fmt === 'headers') {
           const headerMap = { msg: 'X-Msg', title: 'X-Title', ttl: 'X-Ttl', urgency: 'X-Urgency',
-            topic: 'X-Topic', icon: 'X-Icon', url: 'X-Url', tag: 'X-Tag' };
+            topic: 'X-Topic', icon: 'X-Icon', image: 'X-Image', url: 'X-Url', tag: 'X-Tag' };
           for (const [f, v] of Object.entries(toSend)) headers[headerMap[f]] = v;
         } else {
           headers['Content-Type'] = 'application/json';
@@ -1478,10 +1478,10 @@
       const fmt = cfg.request_format || 'json';
       const auth = cfg.auth_type || 'none';
 
-      const fields = ['msg', 'title', 'ttl', 'urgency', 'topic', 'icon', 'url', 'tag'];
+      const fields = ['msg', 'title', 'ttl', 'urgency', 'topic', 'icon', 'image', 'url', 'tag'];
       const fieldCfg = {
         msg: cfg.msg || {}, title: cfg.title || {}, ttl: cfg.ttl || {},
-        urgency: cfg.urgency || {}, topic: cfg.topic || {}, icon: cfg.icon || {},
+        urgency: cfg.urgency || {}, topic: cfg.topic || {}, icon: cfg.icon || {}, image: cfg.image || {},
         url: cfg.url || {}, tag: cfg.tag || {},
       };
 
@@ -1502,16 +1502,16 @@
 
       if (fmt === 'headers') {
         const headerMap = { msg: 'X-Msg', title: 'X-Title', ttl: 'X-Ttl', urgency: 'X-Urgency',
-          topic: 'X-Topic', icon: 'X-Icon', url: 'X-Url', tag: 'X-Tag' };
+          topic: 'X-Topic', icon: 'X-Icon', image: 'X-Image', url: 'X-Url', tag: 'X-Tag' };
         const examples = { msg: 'Hello world', title: 'My title', ttl: '3600',
-          urgency: 'normal', topic: 'alert-1', icon: 'https://example.com/icon.png',
+          urgency: 'normal', topic: 'alert-1', icon: 'https://example.com/icon.png', image: 'https://example.com/image.jpg',
           url: 'https://example.com', tag: 'group-1' };
         for (const f of exampleFields) {
           lines.push(`  -H '${headerMap[f]}: ${fieldCfg[f].value || examples[f]}'`);
         }
       } else if (fmt === 'form') {
         const examples = { msg: 'Hello world', title: 'My title', ttl: '3600',
-          urgency: 'normal', topic: 'alert-1', icon: 'https://example.com/icon.png',
+          urgency: 'normal', topic: 'alert-1', icon: 'https://example.com/icon.png', image: 'https://example.com/image.jpg',
           url: 'https://example.com', tag: 'group-1' };
         for (const f of exampleFields) {
           lines.push(`  -d '${f}=${fieldCfg[f].value || examples[f]}'`);
@@ -1519,7 +1519,7 @@
       } else {
         lines.push(`  -H 'Content-Type: application/json'`);
         const examples = { msg: 'Hello world', title: 'My title', ttl: 3600,
-          urgency: 'normal', topic: 'alert-1', icon: 'https://example.com/icon.png',
+          urgency: 'normal', topic: 'alert-1', icon: 'https://example.com/icon.png', image: 'https://example.com/image.jpg',
           url: 'https://example.com', tag: 'group-1' };
         const body = {};
         for (const f of exampleFields) {
@@ -1571,6 +1571,9 @@
         { key: 'icon',    label: 'icon',    type: 'text',   placeholder: 'https://…',
           tip: 'URL of an image displayed as the notification icon.',
           overrideTip: 'Allow the caller to supply or override the preset icon URL' },
+        { key: 'image',   label: 'image',   type: 'text',   placeholder: 'https://…',
+          tip: 'URL of the large image shown by browsers that support it.',
+          overrideTip: 'Allow the caller to supply or override the preset image URL' },
         { key: 'url',     label: 'url',     type: 'text',   placeholder: 'https://…',
           tip: 'URL to open when the user clicks the notification.',
           overrideTip: 'Allow the caller to supply or override the preset click URL' },
@@ -1763,7 +1766,7 @@
 
     function readConfigFromPanel(panel) {
       const cfg = {
-        msg: {}, title: {}, ttl: {}, urgency: {}, topic: {}, icon: {}, url: {}, tag: {},
+        msg: {}, title: {}, ttl: {}, urgency: {}, topic: {}, icon: {}, image: {}, url: {}, tag: {},
         request_format: 'json', auth_type: 'none', auth_key: '', auth_value: '',
       };
 
